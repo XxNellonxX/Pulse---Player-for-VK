@@ -1,9 +1,8 @@
 # Pulse 0.5.3 — проверка обновления
 
-10 ноября 2026 года. Рабочий отчёт до публикации: тег, исходная ревизия,
-сборки, контрольные суммы и публичные ссылки будут добавлены после завершения
-проверок. Выпуск пока не опубликован; финальные Windows и macOS package builds
-ещё ожидают запуска.
+10 ноября 2026 года. Ревизия `1df7fbf8a8d7637b1a97acc2932b9b11733383af`,
+тег `v0.5.3`. Выпуск собран из одной общей ревизии; Windows installer создан
+локально, обе macOS-сборки прошли Actions `42836106531`.
 
 Windows и macOS используют общий frontend и Rust backend. Идентификатор
 `ru.vkplayer.desktop` и расположения профиля сохраняются. Android пока
@@ -78,9 +77,19 @@ English recording is classified. Full lyrics were not printed or persisted.
 
 ## Сборки и платформы
 
-TypeScript, Vitest, Node, Rust и gateway проверки зафиксированы выше. Финальная
-сборка Windows и обеих архитектур macOS для этой ревизии ещё не выполнена;
-пакеты и контрольные суммы в отчёт пока не внесены.
+TypeScript, Vitest, Node, Rust и gateway проверки зафиксированы выше. Физического
+Mac для runtime-проверки нет; обе архитектуры macOS проверены компиляцией и
+упаковкой в CI, но остаются unsigned preview.
+
+Пакеты и SHA-256:
+
+| Пакет | Размер | SHA-256 |
+|---|---:|---|
+| [Windows EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v0.5.3/VK.Player_0.5.3_x64-setup.exe) | 107,928,405 | `77b4c5df858b3f52ca4c6d019518b82ba2529c5d31eda81ac727d4e5ee87042d` |
+| [macOS Apple Silicon DMG](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v0.5.3/VK.Player_0.5.3_aarch64.dmg) | 118,519,031 | `f5179cdca397ae6d6a588d14d4733ba8ba987511d661d5075d8a2fcdb8eee8e8` |
+| [macOS Intel DMG](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v0.5.3/VK.Player_0.5.3_x64.dmg) | 134,606,323 | `18af24e76b74d9349c319399fe1ae3718da7d56b42c428367a0d6b69c53191b2` |
+
+Общий файл: [SHA256SUMS.txt](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v0.5.3/SHA256SUMS.txt).
 
 Физического Mac для runtime-проверки нет. Успешная компиляция не подтверждает
 вход, Keychain, импорты, воспроизведение, обновление или системный автозапуск
