@@ -20,6 +20,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 mod audio_session;
 mod desktop_security;
+mod track_language;
+mod track_language_classifier;
 mod autostart;
 mod service_imports;
 mod yandex_account_import;
@@ -693,13 +695,14 @@ fn inspect(path: &Path) -> Result<Track, String> {
     })
 }
 #[tauri::command]
-async fn get_state(app: AppHandle) -> Result<PersistedState, String> {
+async fn get_state(app: AppHandle) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let shared = app.state::<AppState>();
         let _lock = shared.storage_lock.lock().unwrap();
         let state = shared.state.lock().unwrap().clone();
         let media = shared.media.lock().unwrap();
-        sanitized(state, &media)
+        let state = sanitized(state, &media);
+        track_language::state_with_languages(&app, &state)
     })
     .await
     .map_err(|e| e.to_string())
@@ -1795,6 +1798,7 @@ pub fn run() {
                 .build(),
         )
         .manage(AppState::default())
+        .manage(track_language::LanguageState::default())
         .manage(autostart::AutostartState::default())
         .manage(soundcloud_player::SourceState::default())
         .setup(|app| {
@@ -1848,6 +1852,8 @@ pub fn run() {
             service_imports::list_service_playlists,
             service_imports::cancel_service_import,
             get_state,
+            track_language::analyze_track_language,
+            track_language::get_track_lyrics,
             soundcloud_player::soundcloud_status,
             soundcloud_player::configure_soundcloud,
             soundcloud_player::import_soundcloud_credentials,

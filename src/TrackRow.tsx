@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check, FileAudio, Info, ListMusic, LoaderCircle, Mic2, MoreHorizontal, Pause, Play, Plus, Trash2, Upload } from 'lucide-react'
 import type { Track } from './shared/contracts'
 import { TrackArtwork } from './TrackArtwork'
+import { TrackLanguageBadge } from './TrackLanguageBadge'
 
 type Props = { track: Track; index: number; active: boolean; playing: boolean; onPlay: () => void; onArtist: () => void; onInfo: () => void; onQueue: () => void; onRemove?: () => void; removeDisabled?: boolean; removeLabel?: string; onAttachSource?: () => void; onAddPlaylist?: () => void; onAddVk?: () => void; adding?: boolean; added?: boolean }
 export function TrackRow({ track, active, playing, onPlay, onArtist, onInfo, onQueue, onRemove, removeDisabled, removeLabel, onAttachSource, onAddPlaylist, onAddVk, adding, added }: Props) {
@@ -12,7 +13,7 @@ export function TrackRow({ track, active, playing, onPlay, onArtist, onInfo, onQ
     <button className="track-index" onClick={onPlay} aria-label={`${playing ? 'Пауза' : 'Воспроизвести'} ${track.title}`}>
       <TrackArtwork track={track}><span className={`track-cover-overlay ${active ? 'is-active' : ''}`}>{playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}</span></TrackArtwork>
     </button>
-    <div className="track-meta"><button className="track-title-button" onClick={onPlay} title={track.title}><strong>{track.title}</strong></button><span className="track-details"><button className="artist-link" onClick={onArtist} title={`Найти в VK: ${track.artist}`}>{track.artist}</button>{track.album && track.album !== 'Без альбома' && <span className="track-album">{track.album}</span>}</span></div>
+    <div className="track-meta"><div className="track-title-line"><button className="track-title-button" onClick={onPlay} title={track.title}><strong>{track.title}</strong></button><TrackLanguageBadge track={track} /></div><span className="track-details"><button className="artist-link" onClick={onArtist} title={`Найти в VK: ${track.artist}`}>{track.artist}</button>{track.album && track.album !== 'Без альбома' && <span className="track-album">{track.album}</span>}</span></div>
     <span className="track-source">{track.source === 'vk' ? 'VK' : 'Локально'}</span><span className="track-duration">{duration}</span>
     <div className="track-actions">{adding ? <button className="icon-button track-add" disabled aria-label="Сохраняем в VK"><LoaderCircle size={17} className="spin" /></button> : saved ? <span className="track-saved" title="В вашей музыке VK" aria-label="В вашей музыке VK"><Check size={15} /></span> : onAddVk ? <button className="icon-button track-add" onClick={onAddVk} aria-label={track.source === 'local' ? 'Загрузить в VK' : 'Добавить в мою музыку VK'} title={track.source === 'local' ? 'Загрузить в VK' : 'Добавить в мою музыку VK'}><Plus size={17} /></button> : null}
       {onRemove && <button className="icon-button track-delete" onClick={onRemove} disabled={removeDisabled} aria-label={removeLabel || 'Удалить трек'} title={removeDisabled ? 'Подключите VK и дождитесь окончания операции' : removeLabel || 'Удалить трек'}><Trash2 size={16} /></button>}

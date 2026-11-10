@@ -351,5 +351,42 @@ try {
     assert.deepEqual(await page.evaluate(()=>window.__controls.filter(item=>item.operation==='play').map(item=>({id:item.id,position:item.position}))),[{id:'a',position:25}]);assert.equal(await page.evaluate(()=>window.__resolveCalls.length),2);
     assert.equal(await page.evaluate(()=>window.__state.settings.preferSoundCloud),true,'One bad track changed the application-wide source preference');
   });
+  await run('a VK source that never starts advances to the next queued track automatically',{configured:false,autoSkip:true,fastTimers:true},async page=>{
+    await page.evaluate(() => window.__playback.playTrack('a'));
+    await page.waitForFunction(() => window.__state.currentTrackId === 'a');
+    await page.waitForTimeout(30);
+    await advance(page,30100);
+    await page.waitForFunction(() => window.__state.currentTrackId === 'b');
+    assert.equal(await page.evaluate(() => window.__playback.error), '');
+    assert.equal(await page.evaluate(() => window.__state.currentTrackId), 'b');
+  });
+  await run('a terminal VK error after failed alternative lookup advances without waiting for a retry click',{configured:false,autoSkip:true},async page=>{
+    await page.evaluate(() => window.__playback.playTrack('a'));
+    await page.waitForFunction(() => window.__controls.some(command => command.operation === 'play'));
+    await page.evaluate(() => window.__emit({ error: 'Source is unavailable', network: 'error' }));
+    // One exact-recording alternative attempt is allowed; it then rejects and
+    // the user-visible queue must move forward automatically.
+    await page.waitForFunction(() => window.__state.currentTrackId === 'b');
+    assert.equal(await page.evaluate(() => window.__state.queue.includes('b')), true);
+  });
+  await run('automatic source failures keep moving after three errors and stop after exhausting the current queue',{configured:false,autoSkip:true},async page=>{
+    await page.evaluate(() => {
+      const template = window.__state.tracks[0];
+      const tracks = ['a','b','c','d'].map((id,index) => ({...template,id,title:'Song '+id,url:'vk-web://42/'+id,remote:{ownerId:42,audioId:7+index,inLibrary:true}}));
+      window.__setState(previous => ({...previous,tracks,queue:['a','b','c','d'],queueSource:['a','b','c','d']}));
+    });
+    await page.waitForFunction(() => window.__state.tracks.length === 4);
+    await page.evaluate(() => window.__playback.playTrack('a'));
+    for (const [id, nextId] of [['a','b'],['b','c'],['c','d']]) {
+      await page.waitForFunction(id => window.__controls.some(command => command.operation === 'play' && command.id === id), id);
+      await page.evaluate(id => window.__emit({id,requestedId:id,error:'Unavailable',network:'error'}),id);
+      await page.waitForFunction(id => window.__state.currentTrackId === id,nextId);
+    }
+    await page.waitForFunction(() => window.__controls.some(command => command.operation === 'play' && command.id === 'd'));
+    await page.evaluate(() => window.__emit({id:'d',requestedId:'d',error:'Unavailable',network:'error'}));
+    await page.waitForFunction(() => !window.__playback.buffering);
+    assert.equal(await page.evaluate(() => window.__state.currentTrackId),'d');
+    assert.equal(await page.evaluate(() => window.__audios.some(audio=>!audio.paused)),false);
+  });
   console.log(JSON.stringify({summary:results}));if(results.some(r=>!r.ok))process.exitCode=1;
 } finally {await browser.close();}

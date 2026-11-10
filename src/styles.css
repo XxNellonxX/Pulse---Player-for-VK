@@ -105,6 +105,9 @@
 .track-row { gap: 11px; min-height: 64px; }
 .track-cover { flex: none; }
 .track-meta { gap: 5px; }
+.track-title-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.track-title-line .track-title-button { min-width: 0; flex: 0 1 auto; }
+.track-language-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 23px; min-height: 16px; padding: 2px 4px; border: 1px solid color-mix(in srgb,var(--muted) 20%,transparent); border-radius: 4px; background: color-mix(in srgb,var(--muted) 6%,transparent); color: var(--muted); font-size: 8px; line-height: 1; font-weight: 600; letter-spacing: .045em; vertical-align: middle; }
 .track-title-button { display: block; max-width: 100%; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; color: var(--text); text-align: left; font-size: 13px; font-weight: 600; line-height: 1.45; }
 .track-title-button:hover { color: var(--accent-fg,var(--accent)); }
 .track-title-button:focus-visible,.artist-link:focus-visible { outline-offset: 3px; border-radius: 3px; }
@@ -183,3 +186,14 @@ input[type=range] { accent-color: var(--accent); }
 :root,body { color: var(--text); }
 
 .track-info-card { max-height: calc(100vh - 48px); overflow-y: auto; }
+.track-language-status { display: flex; align-items: center; gap: 12px; margin: 15px 0 3px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.track-language-status>div { flex: 1; min-width: 0; }
+.track-language-status strong { display: block; font-size: 11px; color: var(--text); }
+.track-language-status p { margin: 4px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.track-language-status .secondary-button { flex: none; min-height: 30px; padding: 6px 9px; font-size: 10px; }
+.track-lyrics-status { display:flex; align-items:center; gap:12px; margin:10px 0; padding:12px 13px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); }
+.track-lyrics-status>div { flex:1; min-width:0; }
+.track-lyrics-status strong { display:block; font-size:11px; }
+.track-lyrics-status p { margin:4px 0 0; color:var(--muted); font-size:10px; line-height:1.45; }
+.track-lyrics-status .secondary-button { flex:none; min-height:30px; padding:6px 9px; font-size:10px; }
+.track-lyrics-text { max-height:240px; overflow:auto; white-space:pre-wrap; margin:0 0 12px; padding:12px; border-radius:10px; background:var(--panel-2); color:var(--text); font:11px/1.55 inherit; }

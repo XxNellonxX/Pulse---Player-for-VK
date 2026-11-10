@@ -2,6 +2,8 @@ import type { ArtistMusicRequest, ArtistMusicResult } from './artists'
 import type { EqualizerSettings } from './equalizer'
 export type RemoteTrack = { ownerId: number; audioId: number; accessKey?: string; inLibrary?: boolean; searchResult?: boolean }
 export type RemotePlaylist = { ownerId: number; playlistId: number; accessKey?: string }
+export type TrackLanguage = 'ru' | 'en' | 'unknown'
+export type TrackLanguageSource = 'lyrics'
 export type Track = {
   id: string; title: string; artist: string; album: string; duration: number;
   artwork?: string; url: string; source: 'local' | 'vk'; addedAt: number;
@@ -9,6 +11,9 @@ export type Track = {
   artistRefs?: Array<{ id: string; name: string }>;
   version?: string; isrc?: string; explicit?: boolean;
   artistCard?: 'present' | 'absent' | 'unknown';
+  /** Language is set only after analysis of confirmed lyrics. */
+  language?: TrackLanguage; languageConfidence?: number; languageEnglishShare?: number;
+  languageSource?: TrackLanguageSource; languageCheckedAt?: number; languageReason?: string;
 };
 export type Playlist = {
   id: string; title: string; trackIds: string[]; createdAt: number;
@@ -58,6 +63,8 @@ export type ImportProgress = { phase: string; message: string; current: number; 
 export type AppRelease = { currentVersion: string; latestVersion: string | null; available: boolean; notes: string; releaseUrl: string | null; downloadUrl: string | null };
 export type AutostartStatus = { supported: boolean; enabled: boolean; requiresApproval: boolean; message: string };
 export interface DesktopAPI {
+  analyzeTrackLanguage?(id: string, force?: boolean): Promise<TrackLanguageResult>;
+  getTrackLyrics?(id: string): Promise<TrackLyricsResult>;
   getAutostart?(): Promise<AutostartStatus>;
   setAutostart?(enabled: boolean): Promise<AutostartStatus>;
   readServicePlaylist?(url: string): Promise<import('./serviceImports').ServicePlaylistSource>;
@@ -116,4 +123,10 @@ export interface DesktopAPI {
   onCommand(callback: (command: DesktopCommand) => void): () => void;
   onCloseRequest?(callback: () => Promise<void>): () => void;
 }
+export type TrackLanguageResult = {
+  trackId: string; title: string; artist: string; duration: number; source: string; version?: string | null;
+  language: TrackLanguage; languageSource: 'lyrics'; languageConfidence: number; languageEnglishShare?: number | null;
+  languageCheckedAt: number; languageReason: string;
+};
+export type TrackLyricsResult = { trackId: string; title: string; artist: string; text?: string | null; source: 'embedded' | 'lrclib'; reason?: string | null };
 declare global { interface Window { desktop?: DesktopAPI } }

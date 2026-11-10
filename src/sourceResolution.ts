@@ -13,8 +13,21 @@ export function shouldSearchSoundCloud(track: Track, settings: Pick<AppSettings,
   // under the user's preference; it does not classify uploads or relax identity.
   const catalogLinked = track.artistCard === 'present' || track.artistRefs?.some(ref => ref.id.trim())
   return track.source === 'vk' && settings.preferSoundCloud && (
-    failed || !track.available || !catalogLinked || settings.preferExplicit && /\b(?:clean|censored)\b|цензурн/iu.test(`${track.title} ${track.version || ''}`)
+    failed || !track.available || !catalogLinked || settings.preferExplicit
   )
+}
+/** A content rating/explicit title is evidence, never an audio fingerprint.
+ * Keep unknown uploads usable for broken VK records without calling them
+ * uncensored, and never automatically choose a known clean alternative. */
+export function playbackSoundCloudMatches(track: Track, candidates: readonly SoundCloudCandidate[], settings: Pick<AppSettings, 'preferExplicit'>, failed = false) {
+  const exact = rankSoundCloudCandidates(track, candidates, { preferExplicit: settings.preferExplicit, allowExplicitUpgrade: settings.preferExplicit }).candidates.filter(item => item.quality === 'exact');
+  if (!settings.preferExplicit) return exact;
+  const explicit = exact.filter(item => item.censorship === 'explicit');
+  const catalogLinked = track.artistCard === 'present' || track.artistRefs?.some(ref => ref.id.trim());
+  // A healthy catalog recording needs positive explicit evidence before an
+  // automatic replacement. Lack of a rating is not an uncensored upgrade.
+  if (explicit.length || catalogLinked && track.available && !failed) return explicit;
+  return exact.filter(item => item.censorship !== 'clean');
 }
 /** Returns only a saved source or one unique strict metadata match. */
 export async function soundCloudSource(track: Track, settings: AppSettings, signal: AbortSignal, failed = false, onManaged?: (managed: boolean) => void) {
@@ -53,7 +66,7 @@ async function resolveSource(track: Track, settings: AppSettings, signal: AbortS
   check(signal)
   // Automatic links are only metadata proposals. Recheck them against fresh VK
   // evidence; a user-confirmed different edition remains an intentional choice.
-  if (binding?.selection === 'metadata' && rankSoundCloudCandidates(track, [binding], { preferExplicit: settings.preferExplicit }).candidates[0]?.quality !== 'exact') binding = null
+  if (binding?.selection === 'metadata' && !playbackSoundCloudMatches(track, [binding], settings, failed).length) binding = null
   if (!binding && !shouldSearchSoundCloud(track, settings, failed)) return null
   const status = await api.soundCloudStatus?.()
   check(signal)
@@ -71,7 +84,7 @@ async function resolveSource(track: Track, settings: AppSettings, signal: AbortS
       const page = await api.searchSoundCloud(query)
       check(signal)
       for (const candidate of page.collection) if (!candidates.some(previous => previous.id === candidate.id)) candidates.push(candidate)
-      exact = rankSoundCloudCandidates(track, candidates, { preferExplicit: settings.preferExplicit }).candidates.filter(item => item.quality === 'exact')
+      exact = playbackSoundCloudMatches(track, candidates, settings, failed)
       // Search is never catalog-wide proof, including pages without a cursor.
       // A single strict metadata proposal may be used among observed results;
       // any observed competing exact recording blocks automatic selection.

@@ -1,6 +1,6 @@
 [package]
 name = "vk-player"
-version = "0.5.2"
+version = "0.5.3"
 description = "VK Player desktop"
 edition = "2021"
 rust-version = "1.77.2"
@@ -29,6 +29,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 tokio = { version = "1", features = ["net", "io-util", "time", "sync", "rt", "process"] }
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
 rfd = "0.15"
+whatlang = "0.16"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

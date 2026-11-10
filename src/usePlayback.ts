@@ -8,8 +8,11 @@ import type { EqualizerGraph } from './shared/audioEqualizer'
 import type Hls from 'hls.js'
 import { releaseSoundCloudSource, soundCloudSource } from './sourceResolution'
 
-// Native transport allows 20s resolve + 25s load + 25s play, plus IPC margin.
-const WEB_START_TIMEOUT = 80000
+// A missing source must not hold the queue forever. The provider has its own
+// bounded lookup budget; this is the final playback watchdog for a stalled
+// VK/WebView/native media start.
+const WEB_START_TIMEOUT = 30000
+const STARTUP_SKIP_TIMEOUT = 30000
 const MANAGED_AUDIO_PROGRESS_TIMEOUT = 6000
 
 export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAction<PersistedState>>) {
@@ -43,7 +46,9 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
   const snippetReady = useRef(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const playIntent = useRef(false)
-  const failureTimes = useRef<number[]>([])
+  const autoSkipped = useRef(new Set<string>())
+  const startupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const advanceAfterFailureRef = useRef<(id: string, message: string) => boolean>(() => false)
   const loadedId = useRef<string | null>(null)
   // A VK library item can use a verified copy retained by our own upload.
   // Keep its library identity intact and route controls by the loaded source.
@@ -118,6 +123,10 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
     if (externalProgressTimer.current) clearTimeout(externalProgressTimer.current)
     externalProgressTimer.current = null
   }, [])
+  const clearStartupTimer = useCallback(() => {
+    if (startupTimer.current) clearTimeout(startupTimer.current)
+    startupTimer.current = null
+  }, [])
   const watchExternalProgress = useCallback((id: string, version: number) => {
     clearExternalProgress()
     if (!externalManaged.current || !playIntent.current || stateRef.current.currentTrackId !== id || sourceVersion.current !== version) return
@@ -168,6 +177,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
       webStallTimer.current = null
       if (!playIntent.current || stateRef.current.currentTrackId !== id || !isWebTrack()) return
       if (externalFallback.current(id)) return
+      if (advanceAfterFailureRef.current(id, advertisement ? 'VK долго загружает аудио.' : 'Трек не успел запуститься.')) return
       playIntent.current = false; pendingStart.current = false; webPlaying.current = false; webPaused.current = true
       setPlaying(false); setBuffering(false); setAdvertising(false); setNetwork('error')
       setError(advertisement
@@ -212,6 +222,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
     }).catch(error => {
       if (stateRef.current.currentTrackId !== id || sourceVersion.current !== version) return
       if (externalFallback.current(id)) return
+      if (advanceAfterFailureRef.current(id, error instanceof Error ? error.message : 'VK не запустил трек.')) return
       clearWebStall(); playIntent.current = false; pendingStart.current = false
       setBuffering(false); setPlaying(false); setNetwork('error'); setError(error.message)
     })
@@ -221,9 +232,30 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
     clearSnippet()
     const s = stateRef.current
     const availableIds = new Set(s.tracks.filter(track => canAttemptPlayback(track, s.settings)).map(track => track.id))
-    const available = s.queue.filter(id => availableIds.has(id))
-    if (!available.length) { playIntent.current = false; setPlaying(false); return }
+    // During an automatic recovery cycle, do not immediately pick a source
+    // that already timed out. This lets the queue progress through the
+    // remaining recordings while keeping the failed item available for a
+    // manual retry or a later session.
+    const skipFailed = auto && autoSkipped.current.size > 0
+    const allAvailable = s.queue.filter(id => availableIds.has(id))
+    const available = allAvailable.filter(id => !skipFailed || !autoSkipped.current.has(id))
+    if (!available.length) {
+      autoSkipped.current.clear()
+      playIntent.current = false; setPlaying(false)
+      setError('В очереди не осталось доступных треков.')
+      return
+    }
+    const originalIndex = allAvailable.indexOf(s.currentTrackId || '')
     const index = available.indexOf(s.currentTrackId || '')
+    // When the current item has just failed it is deliberately absent from
+    // `available`; retain the queue's direction instead of jumping to index 0.
+    let failedSelection: string | undefined
+    if (skipFailed && originalIndex >= 0 && index < 0) {
+      for (let step = 1; step <= allAvailable.length; step++) {
+        const candidate = allAvailable[(originalIndex + direction * step + allAvailable.length * 2) % allAvailable.length]
+        if (!autoSkipped.current.has(candidate)) { failedSelection = candidate; break }
+      }
+    }
     let nextIndex = index + direction
     if (auto && s.settings.repeat === 'one' && !failedSource) {
       if (isWebTrack()) restartWeb()
@@ -242,7 +274,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
       else { playIntent.current = false; webPaused.current = true; audio.current?.pause(); if (isWebTrack()) void controlWeb({ operation: 'pause' }).catch(() => {}); setPlaying(false); return }
     }
     playIntent.current = true
-    const selectedId = (nextQueue || available)[nextIndex]
+    const selectedId = failedSelection || (nextQueue || available)[nextIndex]
     if (selectedId === s.currentTrackId) {
       if (isWebTrack()) restartWeb()
       else if (audio.current) { audio.current.currentTime = 0; void playLocal(audio.current).catch(() => setError('Не удалось перезапустить трек. Попробуйте снова.')) }
@@ -251,6 +283,31 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
     }
     setState(prev => ({ ...prev, ...(nextQueue ? { queue: nextQueue } : {}), currentTrackId: selectedId, position: 0, history: [selectedId, ...prev.history.filter(item => item !== selectedId)].slice(0, 300) }))
   }, [setState, restartWeb, controlWeb, clearSnippet, playLocal])
+
+  const advanceAfterFailure = useCallback((id: string, message: string) => {
+    if (!playIntent.current || stateRef.current.currentTrackId !== id) return false
+    clearStartupTimer()
+    clearWebStall()
+    clearExternalProgress()
+    if (!stateRef.current.settings.autoSkip) {
+      playIntent.current = false; pendingStart.current = false; setPlaying(false); setBuffering(false); setNetwork('error'); setError(message)
+      if (isWebTrack()) void controlWeb({ operation: 'pause' }).catch(() => {})
+      else audio.current?.pause()
+      return false
+    }
+    autoSkipped.current.add(id)
+    const playable = stateRef.current.queue.filter(candidate => stateRef.current.tracks.some(track => track.id === candidate && canAttemptPlayback(track, stateRef.current.settings)))
+    if (!playable.some(candidate => !autoSkipped.current.has(candidate))) {
+      autoSkipped.current.clear(); playIntent.current = false; pendingStart.current = false; setPlaying(false); setBuffering(false); setNetwork('error'); setError('Все треки в очереди временно недоступны.')
+      if (isWebTrack()) void controlWeb({ operation: 'pause' }).catch(() => {})
+      else audio.current?.pause()
+      return false
+    }
+    setError(message + ' Переходим к следующему.')
+    next(1, true, true)
+    return true
+  }, [clearStartupTimer, clearWebStall, clearExternalProgress, controlWeb, next])
+  advanceAfterFailureRef.current = advanceAfterFailure
 
   useEffect(() => window.desktop?.onVkPlayback?.(status => {
     const s = stateRef.current
@@ -264,6 +321,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
         setState(previous => previous.currentTrackId === track.id ? { ...previous, position: status.position } : previous)
       }
       if (externalFallback.current(track.id)) return
+      if (advanceAfterFailureRef.current(track.id, status.error)) return
       clearWebStall(); setError(status.error); setPlaying(false); setBuffering(false); setAdvertising(false); setNetwork('error')
       playIntent.current = false; pendingStart.current = false; webPlaying.current = false; webPaused.current = true
       webLoaded.current = null; webPending.current = null; webRecovering.current = false
@@ -285,14 +343,16 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
     webRecovering.current = status.recovering === true
     const progressed = status.playing && !adActive && !status.seeking && !webSeeking.current && status.position > webProgress.current + 0.01
     webProgress.current = status.position
-    if (progressed) { webStartDeadline.current = 0; clearWebStall() }
+    if (progressed) { webStartDeadline.current = 0; clearWebStall(); clearStartupTimer() }
     setAdvertising(adActive && playIntent.current)
     webAtEnd.current = status.ended
     webPlaying.current = status.playing || adActive && playIntent.current
     setPlaying(status.playing && !adActive); setBuffering(playIntent.current && (adActive || status.buffering && !progressed || pendingStart.current && !status.playing))
     setDuration(status.duration || track.duration); setPosition(status.position)
     webLatestPosition.current = status.position
-    if (status.error) { setError(status.error); playIntent.current = false }
+    if (status.error) {
+      if (!advanceAfterFailureRef.current(track.id, status.error)) { setError(status.error); playIntent.current = false }
+    }
     else if (status.playing && !adActive) { setError(''); pendingStart.current = false; webLoaded.current = track.id; if (!status.ended) webEnded.current = '' }
     if (webStallTimer.current && (webStallAd.current !== adActive || webStallRecovery.current !== webRecovering.current)) clearWebStall()
     // A false `playing`/`buffering` flag must neither stop an advancing track
@@ -303,7 +363,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
     if (Math.abs(status.position - webPosition.current) >= 2 || settledPause) { webPosition.current = status.position; setState(previous => previous.currentTrackId === track.id && previous.position !== status.position ? { ...previous, position: status.position } : previous) }
     const endKey = `${status.runId || ''}:${track.id}`
     if (status.ended && playIntent.current && webEnded.current !== endKey) { webEnded.current = endKey; next(1, true) }
-  }), [next, setState, clearWebStall, watchWebStall, controlWeb, finishSnippet])
+  }), [next, setState, clearWebStall, clearStartupTimer, watchWebStall, controlWeb, finishSnippet])
 
 
   useEffect(() => {
@@ -376,15 +436,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
       sourceAbort.current?.abort()
       setPlaying(false); setBuffering(false)
       if (!isWebTrack()) setNetwork('error')
-      const now = Date.now()
-      failureTimes.current = [...failureTimes.current.filter(time => now - time < 10000), now]
-      if (stateRef.current.settings.autoSkip && failureTimes.current.length < 3) {
-        setError('Трек недоступен. Переходим к следующему.')
-        next(1, true, true)
-      } else {
-        playIntent.current = false
-        setError(failureTimes.current.length >= 3 ? 'Несколько треков недоступны. Автопереход остановлен — попробуйте снова.' : 'Не удалось воспроизвести трек. Файл перемещён или соединение прервано.')
-      }
+      advanceAfterFailureRef.current(stateRef.current.currentTrackId || '', 'Трек недоступен.')
     }
     on('timeupdate', update)
     on('progress', updateBuffer)
@@ -407,7 +459,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
       if (!isWebTrack()) setNetwork(ownedSourceId.current !== stateRef.current.currentTrackId && navigator.onLine === false ? 'offline' : 'stalled')
       if (!stallTimer.current) stallTimer.current = setTimeout(() => { stallTimer.current = null; if (playIntent.current && !element.ended) failed() }, 15000)
     }
-    on('playing', () => { if (!playIntent.current) { element.pause(); return }; resetExternalClock(); recovered(); setPlaying(true); setError('') })
+    on('playing', () => { if (!playIntent.current) { element.pause(); return }; clearStartupTimer(); resetExternalClock(); recovered(); setPlaying(true); setError('') })
     on('pause', () => {
       if (!playIntent.current) clearExternalProgress()
       resetExternalClock()
@@ -434,7 +486,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
       if (externalUrl.current) { releaseSoundCloudSource(externalUrl.current); externalUrl.current = null }
       element.pause(); element.removeAttribute('src'); element.load(); audio.current = null; loadedId.current = null
     }
-  }, [setState, next, state.currentTrackId, reloadNonce, finishSnippet, recoverExternal, clearExternalProgress, watchExternalProgress])
+  }, [setState, next, state.currentTrackId, reloadNonce, finishSnippet, recoverExternal, clearExternalProgress, watchExternalProgress, clearStartupTimer])
 
   useEffect(() => {
     const element = audio.current
@@ -453,6 +505,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
     setAdvertising(false)
     setBuffered([]); setBufferedAhead(0); setNetwork('idle')
     clearWebStall()
+    clearStartupTimer()
     sourceAbort.current?.abort()
     if (stallTimer.current) clearTimeout(stallTimer.current)
     stallTimer.current = null
@@ -467,6 +520,17 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
     setPosition(stateRef.current.position || 0); setDuration(current.duration); setError('')
     pendingStart.current = playIntent.current || stateRef.current.settings.autoplay
     if (pendingStart.current) { playIntent.current = true; setBuffering(true); setNetwork('loading') }
+    if (pendingStart.current) {
+      startupTimer.current = setTimeout(() => {
+        startupTimer.current = null
+        // `canplay` may arrive before `HTMLMediaElement.play()` resolves. Do
+        // not treat that event as audible playback; the watchdog still owns
+        // the request until `playing` or real clock progress is observed.
+        if (sourceVersion.current !== version || controller.signal.aborted || !playIntent.current || stateRef.current.currentTrackId !== current.id) return
+        if (externalFallback.current(current.id)) return
+        advanceAfterFailureRef.current(current.id, 'Трек не загрузился вовремя.')
+      }, STARTUP_SKIP_TIMEOUT)
+    }
     const load = async () => {
       let vkUnavailable = current.source === 'vk' && !current.available
       try {
@@ -581,15 +645,16 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
         // actionable source error instead of silently restarting rejected VK.
         const failedDiscovery = (forcedExternalId.current === current.id || vkUnavailable) && !externalUrl.current
         if (!failedDiscovery && recoverExternal()) return
+        const message = cause instanceof Error && (forcedExternalId.current === current.id || vkUnavailable) ? cause.message : 'Этот трек сейчас недоступен.'
+        if (advanceAfterFailureRef.current(current.id, message)) return
         clearWebStall(); clearExternalProgress(); pendingStart.current = false; playIntent.current = false
-        setPlaying(false); setBuffering(false); setNetwork('error')
-        setError(cause instanceof Error && (forcedExternalId.current === current.id || vkUnavailable) ? cause.message : 'Этот трек сейчас недоступен. Можно попробовать ещё раз.')
+        setPlaying(false); setBuffering(false); setNetwork('error'); setError(message + ' Можно попробовать ещё раз.')
       }
     }
     void load()
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: current.title, artist: current.artist, album: current.album })
-    return () => { controller.abort(); clearWebStall(); clearExternalProgress(); if (current.url.startsWith('vk-web://') && (webLoaded.current === current.id || webPending.current === current.id)) { void controlWeb({ operation: 'stop' }).catch(() => {}); webLoaded.current = null; webPending.current = null; webPlaying.current = false } if (sourceVersion.current === version) sourceVersion.current++; if (stallTimer.current) clearTimeout(stallTimer.current) }
-  }, [current?.id, current?.url, reloadNonce, controlWeb, clearWebStall, watchWebStall, clearSnippet, acceptSnippetStart, playLocal, configureWebEqualizer, recoverExternal, clearExternalProgress, watchExternalProgress])
+    return () => { controller.abort(); clearStartupTimer(); clearWebStall(); clearExternalProgress(); if (current.url.startsWith('vk-web://') && (webLoaded.current === current.id || webPending.current === current.id)) { void controlWeb({ operation: 'stop' }).catch(() => {}); webLoaded.current = null; webPending.current = null; webPlaying.current = false } if (sourceVersion.current === version) sourceVersion.current++; if (stallTimer.current) clearTimeout(stallTimer.current) }
+  }, [current?.id, current?.url, reloadNonce, controlWeb, clearStartupTimer, clearWebStall, watchWebStall, clearSnippet, acceptSnippetStart, playLocal, configureWebEqualizer, recoverExternal, clearExternalProgress, watchExternalProgress])
 
   externalFallback.current = id => {
     if (!playIntent.current || !stateRef.current.settings.preferSoundCloud || !window.desktop?.resolveSoundCloud || externalRecovery.current.bypass || externalAttempted.current.has(id)) return false
@@ -615,6 +680,9 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
   useEffect(() => { if (audio.current) audio.current.volume = Math.min(1, Math.max(0, state.settings.volume)); if (isWebTrack() && webLoaded.current) void controlWeb({ operation: 'volume', volume: state.settings.volume }).catch(error => setError(error.message)) }, [state.settings.volume, controlWeb])
   const playTrack = useCallback((id: string, queue?: string[], startPosition = 0) => {
     clearSnippet()
+    // A deliberate selection starts a fresh recovery cycle and allows a
+    // previously skipped source to be retried.
+    autoSkipped.current.clear()
     const start = Number.isFinite(startPosition) ? Math.max(0, startPosition) : 0
     const retryFailed = stateRef.current.currentTrackId === id && !playIntent.current && !webPlaying.current && (!audio.current || audio.current.paused)
     if (retryFailed) {
@@ -681,7 +749,7 @@ export function usePlayback(state: PersistedState, setState: Dispatch<SetStateAc
           if (sourceVersion.current !== version || !playIntent.current) return
           await controlWeb(command)
           if (sourceVersion.current === version) { if (snippetRef.current?.id === id) acceptSnippetStart(id, snippetRef.current.from); webLoaded.current = id; webPending.current = null }
-        }).catch(error => { if (stateRef.current.currentTrackId !== id || sourceVersion.current !== version) return; if (externalFallback.current(id)) return; clearWebStall(); playIntent.current = false; pendingStart.current = false; setPlaying(false); setBuffering(false); setNetwork('error'); setError(error.message) })
+        }).catch(error => { if (stateRef.current.currentTrackId !== id || sourceVersion.current !== version) return; if (externalFallback.current(id)) return; if (advanceAfterFailureRef.current(id, error instanceof Error ? error.message : 'VK не запустил трек.')) return; clearWebStall(); playIntent.current = false; pendingStart.current = false; setPlaying(false); setBuffering(false); setNetwork('error'); setError(error.message) })
       }
       return
     }

@@ -25,7 +25,10 @@ describe('independent SoundCloud source coordinator boundaries', () => {
   })
   it('prioritizes discovery for missing card evidence under the user preference while preserving known linked records', () => {
     for (const artistCard of ['absent', 'unknown', undefined] as const) expect(shouldSearchSoundCloud({ ...track, artistCard }, settings)).toBe(true)
-    for (const changed of [{ source: 'local' as const }, { artistCard: 'present' as const }, { artistCard: 'unknown' as const, artistRefs: [{ id: '7', name: 'Artist' }] }, { artistRefs: [{ id: '7', name: 'Artist' }] }]) expect(shouldSearchSoundCloud({ ...track, ...changed }, settings)).toBe(false)
+    // Explicit mode checks SoundCloud for an uncensored master even when VK
+    // has a linked artist card; source discovery remains bounded and strict.
+    for (const changed of [{ source: 'local' as const }]) expect(shouldSearchSoundCloud({ ...track, ...changed }, settings)).toBe(false)
+    for (const changed of [{ artistCard: 'present' as const }, { artistCard: 'unknown' as const, artistRefs: [{ id: '7', name: 'Artist' }] }, { artistRefs: [{ id: '7', name: 'Artist' }] }]) expect(shouldSearchSoundCloud({ ...track, ...changed }, settings)).toBe(true)
     expect(shouldSearchSoundCloud({ ...track, artistCard: 'present' }, settings, true)).toBe(true)
     expect(shouldSearchSoundCloud({ ...track, artistCard: undefined }, { ...settings, preferSoundCloud: false })).toBe(false)
   })
@@ -70,6 +73,32 @@ describe('independent SoundCloud source coordinator boundaries', () => {
     expect(await soundCloudSource(track, settings, new AbortController().signal)).toEqual(source)
     expect(api.bindSoundCloud).toHaveBeenCalledExactlyOnceWith(track.id, '123', 'metadata')
     expect(api.searchSoundCloud).toHaveBeenCalledOnce()
+  })
+  it('prefers a verified explicit SoundCloud edition over a clean upload', async () => {
+    const { api, source } = fixture({ searchSoundCloud: vi.fn(async () => ({ collection: [candidate({ id: 'clean', title: 'Song (Clean)', explicit: false }), candidate({ id: 'dirty', title: 'Song (Explicit)', explicit: true })], hasMore: true })) })
+    expect(await soundCloudSource(track, settings, new AbortController().signal)).toEqual(source)
+    expect(api.bindSoundCloud).toHaveBeenCalledExactlyOnceWith(track.id, 'dirty', 'metadata')
+  })
+  it('does not auto-bind a known clean edition when explicit mode is enabled', async () => {
+    const { api } = fixture({ searchSoundCloud: vi.fn(async () => ({ collection: [candidate({ id: 'clean', title: 'Song (Clean)', explicit: false })], hasMore: true })) })
+    expect(await soundCloudSource(track, settings, new AbortController().signal)).toBeNull()
+    expect(api.bindSoundCloud).not.toHaveBeenCalled()
+  })
+  it('keeps a healthy linked VK source when SoundCloud has no explicit evidence', async () => {
+    const { api } = fixture()
+    expect(await soundCloudSource({ ...track, artistCard: 'present' }, settings, new AbortController().signal)).toBeNull()
+    expect(api.bindSoundCloud).not.toHaveBeenCalled(); expect(api.resolveSoundCloud).not.toHaveBeenCalled()
+  })
+  it('upgrades a healthy linked VK source only to the same positively explicit recording', async () => {
+    const { api, source } = fixture({ searchSoundCloud: vi.fn(async () => ({ collection: [candidate({ id: 'unrated' }), candidate({ id: 'uncensored', explicit: true })] })) })
+    expect(await soundCloudSource({ ...track, artistCard: 'present' }, settings, new AbortController().signal)).toEqual(source)
+    expect(api.bindSoundCloud).toHaveBeenCalledExactlyOnceWith(track.id, 'uncensored', 'metadata')
+  })
+  it('a failed linked VK source can use an unrated exact recording without labelling it explicit', async () => {
+    const { api, source } = fixture()
+    expect(await soundCloudSource({ ...track, artistCard: 'present' }, settings, new AbortController().signal, true)).toEqual(source)
+    expect(api.bindSoundCloud).toHaveBeenCalledExactlyOnceWith(track.id, '123', 'metadata')
+    expect(source).not.toHaveProperty('explicit')
   })
   it('starts breath from the first exact result even when the provider cursor remains', async () => {
     const wanted = { ...track, title: 'breath', artist: 't1de', duration: 94 }

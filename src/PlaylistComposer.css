@@ -51,6 +51,12 @@
 .composer-search:focus-within { border-color: var(--accent); }
 .composer-search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: 0; color: var(--text); font-size: 11px; }
 .composer-search .icon-button { width: 22px; height: 26px; }
+.composer-language-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0 0 9px; }
+.composer-language-filter>button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 27px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: transparent; font-size: 10px; }
+.composer-language-filter>button.active { border-color: color-mix(in srgb,var(--accent) 55%,var(--line)); background: color-mix(in srgb,var(--accent) 7%,var(--panel)); color: var(--accent-fg,var(--accent)); }
+.composer-language-filter>button.composer-language-add { margin-left: auto; color: var(--accent-fg,var(--accent)); }
+.composer-language-note { margin: -1px 0 9px; font-size: 10px; line-height: 1.6; color: var(--muted); }
+.composer-library:has(.composer-language-note) .composer-track-scroll { height: 179px; }
 .composer-empty { display: flex; align-items: center; justify-content: center; flex-direction: column; min-height: 100%; padding: 22px 16px; text-align: center; color: var(--muted); gap: 12px; }
 .composer-empty>svg { color: var(--subtle); }
 .composer-empty>strong { font-size: 12px; font-weight: 500; color: var(--text); }
@@ -66,3 +72,9 @@
 @media(max-width:1100px) { .playlist-composer-backdrop { padding: 16px; } .playlist-composer,.playlist-composer form { max-height: calc(100vh - 32px); } .composer-header { padding: 21px 24px 17px; } .composer-scroll { padding: 21px 24px; } .composer-footer { padding: 16px 24px; } }
 @media(max-height:800px) { .composer-cover { width: 118px; height: 118px; } .composer-identity { gap: 20px; } .composer-fields { gap: 10px; } .composer-fields textarea { min-height: 55px; } .composer-columns { margin-top: 18px; } .composer-track-scroll { height: 235px; } .composer-library .composer-track-scroll { height: 187px; } }
 @media(max-width:700px) { .composer-columns { grid-template-columns: minmax(0,1fr); } .composer-cover { width: 90px; height: 90px; } .composer-identity { gap: 14px; align-items: start; } .composer-destination { gap: 8px; } .composer-destination>button { padding: 10px; gap: 7px; } .composer-destination small { display: none; } .composer-footer { flex-wrap: wrap; } .composer-footer-note,.composer-error { flex-basis: 100%; } .composer-footer>.secondary-button { margin-left: auto; } .composer-header h2 { font-size: 20px; } }
+.composer-language-analysis { display: flex; align-items: center; gap: 10px; margin: -1px 0 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.composer-language-analysis>div { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.composer-language-analysis strong { color: var(--text); font-size: 10px; }
+.composer-language-analysis span { color: var(--muted); font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-language-analysis progress { width: 100%; height: 3px; accent-color: var(--accent); }
+.composer-language-analysis .secondary-button { min-height: 28px; padding: 5px 8px; font-size: 9px; flex: none; }

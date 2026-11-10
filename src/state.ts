@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AppSettings, PersistedState, Track, VkSnapshot } from './shared/contracts'
 import { normalizeEqualizer } from './shared/equalizer'
 import { normalizeCollections } from './shared/collectionImports'
+import { normalizeLanguageFields, preserveLanguageFields } from './shared/language'
 
 export const defaultSettings: AppSettings = {
   theme: 'dark', style: 'minimal', accent: '#bdff62', density: 'comfortable', textScale: 1,
@@ -46,6 +47,7 @@ function normalizeTrack(value: unknown): Track | null {
     isrc: typeof item.isrc === 'string' ? item.isrc : undefined,
     explicit: typeof item.explicit === 'boolean' ? item.explicit : undefined,
     artistCard: item.artistCard === 'present' || item.artistCard === 'absent' ? item.artistCard : 'unknown',
+    ...normalizeLanguageFields(item),
     artistRefs: Array.isArray(item.artistRefs) ? item.artistRefs.filter(ref => ref && typeof ref.id === 'string' && /^[\w-]{1,100}$/.test(ref.id) && typeof ref.name === 'string').slice(0, 20) : undefined,
   }
 }
@@ -62,7 +64,7 @@ export function hydrateState(value: unknown): PersistedState {
 }
 export function mergeTracks(existing: Track[], incoming: Track[]): Track[] {
   const known = new Map(existing.map(track => [track.id, track]))
-  for (const track of incoming) known.set(track.id, track)
+  for (const track of incoming) known.set(track.id, preserveLanguageFields(known.get(track.id), track))
   return [...known.values()]
 }
 export function applyVkSnapshot(previous: PersistedState, snapshot: VkSnapshot): PersistedState {
@@ -73,8 +75,8 @@ export function applyVkSnapshot(previous: PersistedState, snapshot: VkSnapshot):
   const transient = previous.tracks.filter(track => track.source === 'vk' && track.remote?.inLibrary === false && (snapshot.mode !== 'web' || track.remote?.searchResult === true) && pinned.has(track.id) && !incoming.has(track.id))
   const tracks = [...previous.tracks.filter(track => track.source !== 'vk'), ...snapshot.tracks.map(track => {
     const old = known.get(track.id)
-    const next = { ...track, artistCard: track.artistCard || 'unknown' as const, addedAt: old?.addedAt ?? track.addedAt }
-    return old && old.title === next.title && old.artist === next.artist && old.album === next.album && old.duration === next.duration && old.artwork === next.artwork && old.url === next.url && old.available === next.available && old.source === next.source && old.version === next.version && old.isrc === next.isrc && old.explicit === next.explicit && old.artistCard === next.artistCard && old.remote?.ownerId === next.remote?.ownerId && old.remote?.audioId === next.remote?.audioId && old.remote?.accessKey === next.remote?.accessKey && old.remote?.inLibrary === next.remote?.inLibrary && old.remote?.searchResult === next.remote?.searchResult && JSON.stringify(old.artistRefs || []) === JSON.stringify(next.artistRefs || []) ? old : next
+    const next = preserveLanguageFields(old, { ...track, artistCard: track.artistCard || 'unknown' as const, addedAt: old?.addedAt ?? track.addedAt })
+    return old && old.title === next.title && old.artist === next.artist && old.album === next.album && old.duration === next.duration && old.artwork === next.artwork && old.url === next.url && old.available === next.available && old.source === next.source && old.version === next.version && old.isrc === next.isrc && old.explicit === next.explicit && old.artistCard === next.artistCard && old.language === next.language && old.languageSource === next.languageSource && old.languageConfidence === next.languageConfidence && old.languageEnglishShare === next.languageEnglishShare && old.languageCheckedAt === next.languageCheckedAt && old.languageReason === next.languageReason && old.remote?.ownerId === next.remote?.ownerId && old.remote?.audioId === next.remote?.audioId && old.remote?.accessKey === next.remote?.accessKey && old.remote?.inLibrary === next.remote?.inLibrary && old.remote?.searchResult === next.remote?.searchResult && JSON.stringify(old.artistRefs || []) === JSON.stringify(next.artistRefs || []) ? old : next
   }), ...transient]
   const previousPlaylists = new Map(previous.playlists.map(playlist => [playlist.id, playlist]))
   const playlists = [...previous.playlists.filter(playlist => !playlist.remote), ...snapshot.playlists.map(playlist => {

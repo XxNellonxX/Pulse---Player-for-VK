@@ -7,6 +7,8 @@ import { soundCloudMediaUrl, soundCloudSessionId } from './shared/mediaSource'
 if (isTauri()) {
   const track = (value: Track): Track => value.source === 'local' && !/^(asset:|https?:)/.test(value.url) ? { ...value, url: convertFileSrc(value.url) } : value
   const api: DesktopAPI = {
+    analyzeTrackLanguage: (id, force = false) => invoke('analyze_track_language', { id, force }),
+    getTrackLyrics: id => invoke('get_track_lyrics', { id }),
     getAutostart: () => invoke('get_autostart'),
     setAutostart: enabled => invoke('set_autostart', { enabled }),
     readServicePlaylist: url => invoke('read_service_playlist', { url }),
