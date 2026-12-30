@@ -218,19 +218,40 @@ fn api_url(input: &str, origin: &str) -> Result<Url,String> {
     if origin != API || url.scheme() != "https" || !allowed.contains(&url.host_str().unwrap_or("")) || url.port().is_some() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() || !url.path().starts_with("/") { return Err("Недопустимый адрес следующей страницы SoundCloud.".into()); } Ok(url)
 }
 fn separator(url: &mut Url) { url.query_pairs_mut().append_pair("linked_partitioning","true").append_pair("limit","50"); }
+fn positive_id(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| value.as_str().and_then(|id| id.parse().ok())).filter(|id| *id > 0)
+}
+fn urn_numeric(row: &Value, prefix: &str) -> Option<u64> {
+    let id = row.get("urn")?.as_str()?.strip_prefix(prefix)?;
+    if id.is_empty() || id.len() > 20 || id.starts_with('0') || !id.bytes().all(|byte| byte.is_ascii_digit()) { return None; }
+    id.parse::<u64>().ok().filter(|id| *id > 0)
+}
+fn uri_numeric(row: &Value, prefix: &str) -> Option<u64> {
+    let url = Url::parse(row.get("uri")?.as_str()?).ok()?;
+    let segments: Vec<_> = url.path_segments()?.filter(|part| !part.is_empty()).collect();
+    let id = segments.last()?.strip_prefix(prefix).unwrap_or(segments.last()?);
+    if id.is_empty() || id.len() > 20 || id.starts_with('0') || !id.bytes().all(|byte| byte.is_ascii_digit()) { return None; }
+    id.parse::<u64>().ok().filter(|id| *id > 0)
+}
+fn resource_id(row: &Value, prefix: &str) -> Option<u64> {
+    // Current OAuth API responses identify resources by `urn` (and `uri`);
+    // older responses also carried a numeric `id`. Keep both readable.
+    positive_id(&row["id"]).or_else(|| urn_numeric(row, prefix)).or_else(|| uri_numeric(row, prefix))
+}
 fn track(row: &Value, position: usize) -> Option<service_imports::Entry> {
     if row["kind"].as_str().is_some_and(|kind| kind != "track") { return None; }
-    let id = row["id"].as_u64().or_else(|| row["id"].as_str().and_then(|v| v.parse().ok()))?;
+    let id = resource_id(row, "soundcloud:tracks:")?;
     service_imports::soundcloud_entry(row,id.to_string(),position)
 }
 fn descriptor(row: &Value, resource: &str, kind: &str) -> Option<Descriptor> {
-    let id = row["id"].as_u64()?;
     if !matches!(kind,"playlists"|"albums"|"tracks"|"likes") { return None; }
     if kind == "tracks" && row["kind"].as_str() != Some("track") { return None; }
+    let prefix = if kind == "tracks" || kind == "likes" { "soundcloud:tracks:" } else { "soundcloud:playlists:" };
+    let id = resource_id(row, prefix)?;
     let title = service_imports::string(row,"title");
     if title.is_empty() && kind != "tracks" { return None; }
     let actual_kind=if kind=="playlists" && row["is_album"].as_bool()==Some(true) {"albums"}else{kind};
-    Some(Descriptor { service:"soundcloud".into(),source_id:id.to_string(),source_url:format!("pulse:soundcloud:{resource}:{actual_kind}:{id}"),title:if title.is_empty(){"Трек без названия".into()}else{title.chars().take(400).collect()},total:if kind == "tracks" { Some(1) } else { row["track_count"].as_u64().and_then(|n| usize::try_from(n).ok()).or_else(|| row["tracks"].as_array().map(Vec::len)) },artwork:service_imports::soundcloud_artwork(row) })
+    Some(Descriptor { service:"soundcloud".into(),source_id:format!("{resource}:{actual_kind}:{id}"),source_url:format!("pulse:soundcloud:{resource}:{actual_kind}:{id}"),title:if title.is_empty(){"Трек без названия".into()}else{title.chars().take(400).collect()},total:if kind == "tracks" { Some(1) } else { row["track_count"].as_u64().and_then(|n| usize::try_from(n).ok()).or_else(|| row["tracks"].as_array().map(Vec::len)) },artwork:service_imports::soundcloud_artwork(row) })
 }
 async fn refresh_session(actor: &AppHandle, client: &reqwest::Client, key: &str, secret: &str, stored: &mut Session, epoch: u64) -> Result<(),String> {
     let response = client.post("https://secure.soundcloud.com/oauth/token")
@@ -284,25 +305,36 @@ fn rows<'a>(value: &'a Value, last_id: &'a mut Option<String>) -> Result<Vec<&'a
 pub async fn soundcloud_owner_list(actor: AppHandle) -> Result<Vec<Descriptor>,String> {
     let epoch = GENERATION.load(Ordering::SeqCst); let mut result = vec![];
     let mut seen = HashSet::new();
-    for (path,name,label) in [("/me/likes","likes","Мне нравится"),("/me/playlists","playlists","Плейлисты"),("/me/tracks","tracks","Загруженные треки")] {
-        let mut url = Url::parse(&format!("{API}{path}")).unwrap(); separator(&mut url);
+    // Liked tracks and uploaded tracks are whole-account collections. They
+    // need one descriptor each; the collection reader paginates them on
+    // demand. The previous code emitted one identical descriptor per item.
+    for (path,kind,title) in [("/me/likes/tracks","likes","Мне нравится"),("/me/tracks","tracks","Загруженные треки")] {
+        let mut url = Url::parse(&format!("{API}{path}")).map_err(|_| "Некорректный адрес SoundCloud.".to_string())?; separator(&mut url);
+        let value = bearer(&actor,url.as_str(),epoch).await?;
+        let items = page_rows(&value)?;
+        let total = if next_page(&value).is_none() { Some(items.len()) } else { None };
+        let source_id = format!("me:{kind}:1");
+        seen.insert(source_id.clone());
+        result.push(Descriptor { service:"soundcloud".into(), source_id, source_url:format!("pulse:soundcloud:me:{kind}:1"), title:title.into(), total, artwork:None });
+    }
+    // Liked playlists and own playlists are separate SoundCloud resources.
+    for path in ["/me/likes/playlists","/me/playlists"] {
+        let mut url = Url::parse(&format!("{API}{path}")).map_err(|_| "Некорректный адрес SoundCloud.".to_string())?; separator(&mut url);
         let mut next = Some(url.to_string());
         for _ in 0..MAX_PAGES {
-            let Some(address) = next.take() else { break }; let value = bearer(&actor,&address,epoch).await?;
-            let mut has_more = None; let items = rows(&value,&mut has_more)?;
+            let Some(address) = next.take() else { break };
+            let value = bearer(&actor,&address,epoch).await?;
+            let items = page_rows(&value)?;
             for raw in &items {
-                let row = raw.get("track").unwrap_or(raw);
-                let Some(desc) = descriptor(row,"me",name) else { continue };
-                let title: String = if name == "likes" { label.to_string() } else if name == "tracks" && path == "/me/tracks" { label.to_string() } else if name == "playlists" { desc.title } else { desc.title.clone() };
-                let source_id = if name == "likes" || name == "tracks" { format!("{}:{}",name,desc.source_id) } else { desc.source_id.clone() };
-                if !seen.insert(source_id.clone()) { continue; }
-                result.push(Descriptor { source_url: if name == "likes" || name == "tracks" { format!("pulse:soundcloud:me:{name}:1") } else { desc.source_url.clone() },title,..desc });
+                let row = raw.get("playlist").or_else(|| raw.get("track")).unwrap_or(raw);
+                let Some(desc) = descriptor(row,"me","playlists") else { continue };
+                if !seen.insert(desc.source_id.clone()) { continue; }
+                result.push(desc);
                 if result.len() >= MAX_ITEMS { return Ok(result); }
             }
-            if let Some(marker) = has_more {
-                if rows_len(&value) == 0 { return Err("SoundCloud не вернул страницу списка. Обновите коллекцию.".into()); }
-                next = value["next_href"].as_str().map(str::to_string); let _ = marker;
-            }
+            let Some(href) = next_page(&value) else { break };
+            if href == address || items.is_empty() { break; }
+            next = Some(api_url(href,&API)?.to_string());
         }
     }
 
@@ -318,6 +350,9 @@ fn artist_numeric(value: &str) -> Result<String,String> {
     }
     Ok(numeric.to_string())
 }
+fn following_path(artist_id: &str) -> Result<String,String> {
+    Ok(format!("{API}/me/followings/soundcloud:users:{}", artist_numeric(artist_id)?))
+}
 
 fn text_field(row: &Value, key: &str) -> Option<String> {
     row[key].as_str().map(str::trim).filter(|value| !value.is_empty()).map(|value| value.chars().filter(|c| !c.is_control()).take(2000).collect())
@@ -326,7 +361,7 @@ fn text_field(row: &Value, key: &str) -> Option<String> {
 /// Maps one `/me/followings` user object to the bounded shape used by Pulse.
 pub(crate) fn followed_artist(row: &Value) -> Option<FollowedArtist> {
     if row["kind"].as_str().is_some_and(|kind| kind != "user") { return None; }
-    let id = row["id"].as_u64().or_else(|| row["id"].as_str().and_then(|value| value.parse().ok())).filter(|id| *id > 0)?;
+    let id = resource_id(row, "soundcloud:users:")?;
     let username = text_field(row,"username").or_else(|| text_field(row,"full_name"));
     let name = text_field(row,"full_name").or(username).unwrap_or_else(|| format!("Артист {id}"));
     Some(FollowedArtist {
@@ -378,9 +413,8 @@ fn follow_http_error(code: u16) -> String {
 }
 
 pub async fn soundcloud_owner_is_following(actor: AppHandle, artist_id: &str) -> Result<bool,String> {
-    let numeric = artist_numeric(artist_id)?;
     let epoch = GENERATION.load(Ordering::SeqCst);
-    let response = send_authorized(&actor,&format!("{API}/me/followings/{numeric}"),epoch,reqwest::Method::GET).await?;
+    let response = send_authorized(&actor,&following_path(artist_id)?,epoch,reqwest::Method::GET).await?;
     let code = response.status().as_u16();
     if (200..300).contains(&code) { return Ok(true); }
     if code == 404 { return Ok(false); }
@@ -388,10 +422,9 @@ pub async fn soundcloud_owner_is_following(actor: AppHandle, artist_id: &str) ->
 }
 
 pub async fn soundcloud_owner_set_follow(actor: AppHandle, artist_id: &str, follow: bool) -> Result<bool,String> {
-    let numeric = artist_numeric(artist_id)?;
     let epoch = GENERATION.load(Ordering::SeqCst);
     let method = if follow { reqwest::Method::PUT } else { reqwest::Method::DELETE };
-    let response = send_authorized(&actor,&format!("{API}/me/followings/{numeric}"),epoch,method).await?;
+    let response = send_authorized(&actor,&following_path(artist_id)?,epoch,method).await?;
     let code = response.status().as_u16();
     if (200..300).contains(&code) { return Ok(follow); }
     if !follow && code == 404 { return Ok(false); }
@@ -498,61 +531,154 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 400 Bad Request"), "{response}");
         assert!(server.join().unwrap().unwrap_err().contains("отменён"));
     }
+
+    #[test]
+    fn current_urn_payloads_supply_track_playlist_and_artist_ids() {
+        let track_row = serde_json::json!({
+            "kind":"track","urn":"soundcloud:tracks:1234","title":"Song","duration":40000,
+            "user":{"kind":"user","urn":"soundcloud:users:42","username":"Artist"}
+        });
+        let entry = track(&track_row,0).unwrap();
+        assert_eq!(entry.source_id,"1234");
+        assert_eq!(entry.artists,vec!["Artist".to_string()]);
+
+        let playlist_row = serde_json::json!({"kind":"playlist","urn":"soundcloud:playlists:12345","title":"Set","track_count":2});
+        let playlist = descriptor(&playlist_row,"me","playlists").unwrap();
+        assert_eq!(playlist.source_id,"me:playlists:12345");
+        assert_eq!(playlist.source_url,"pulse:soundcloud:me:playlists:12345");
+        assert_eq!(playlist.total,Some(2));
+
+        let artist_row = serde_json::json!({"kind":"user","urn":"soundcloud:users:42","username":"moon","full_name":"Moon Artist"});
+        assert_eq!(followed_artist(&artist_row).unwrap().id,42);
+        assert_eq!(following_path("sc-42").unwrap(),"https://api.soundcloud.com/me/followings/soundcloud:users:42");
+    }
+
+    #[test]
+    fn owner_collection_urls_accept_current_and_legacy_separators() {
+        for url in ["pulse:soundcloud:me:likes:1","pulse:soundcloud:me|likes|1","pulse:soundcloud:public:playlists:77"] {
+            let target = collection_target(url).unwrap();
+            assert!(!target.resource.is_empty());
+            assert!(!target.kind.is_empty());
+            assert!(target.id.bytes().all(|byte| byte.is_ascii_digit()));
+        }
+        for invalid in ["pulse:soundcloud:me:likes","pulse:soundcloud:unknown:likes:1","pulse:soundcloud:me:likes:../x","pulse:soundcloud:public:tracks:1"] {
+            assert!(collection_target(invalid).is_err(),"{invalid}");
+        }
+    }
+
+    #[test]
+    fn owner_collection_endpoints_match_the_current_soundcloud_api() {
+        assert_eq!(collection_seed("me","likes","1").unwrap(),CollectionSeed::Tracks("https://api.soundcloud.com/me/likes/tracks".into()));
+        assert_eq!(collection_seed("me","tracks","1").unwrap(),CollectionSeed::Tracks("https://api.soundcloud.com/me/tracks".into()));
+        for (resource,kind) in [("me","playlists"),("me","albums"),("public","playlists"),("public","albums")] {
+            assert_eq!(collection_seed(resource,kind,"77").unwrap(),CollectionSeed::Playlist {
+                metadata:"https://api.soundcloud.com/playlists/soundcloud:playlists:77".into(),
+                tracks:"https://api.soundcloud.com/playlists/soundcloud:playlists:77/tracks".into(),
+            });
+        }
+        assert!(collection_seed("public","likes","1").is_err());
+    }
 }
-pub async fn soundcloud_owner_collection(actor: AppHandle, url: &str) -> Result<Collection,String> {
-    let epoch = GENERATION.load(Ordering::SeqCst);
+#[derive(Debug, PartialEq, Eq)]
+struct CollectionTarget<'a> { resource: &'a str, kind: &'a str, id: &'a str }
+
+fn collection_target(url: &str) -> Result<CollectionTarget<'_>,String> {
     let path = url.strip_prefix("pulse:soundcloud:").ok_or("Некорректная коллекция SoundCloud.")?;
-    let parts: Vec<_> = path.splitn(4, char::from(124)).collect();
-    if parts.len() != 4 { return Err("Некорректная коллекция SoundCloud.".into()); }
-    let (resource,kind,id) = (parts[1],parts[2],parts[3]);
+    // Current descriptors use `pulse:soundcloud:me:likes:1`; accept the
+    // earlier pipe-separated form as well so saved imports keep working.
+    let parts: Vec<_> = path.split(|ch| ch == ':' || ch == '|').collect();
+    if parts.len() != 3 { return Err("Некорректная коллекция SoundCloud.".into()); }
+    let (resource,kind,id) = (parts[0],parts[1],parts[2]);
     if !matches!(resource,"public"|"me") || !matches!(kind,"playlists"|"albums"|"likes"|"tracks") || id.is_empty() || id.len() > 24 || !id.bytes().all(|b|b.is_ascii_digit()) { return Err("Некорректная коллекция SoundCloud.".into()); }
     if resource == "public" && !matches!(kind,"playlists"|"albums") { return Err("Поддерживаются публичные плейлисты и альбомы SoundCloud.".into()); }
-    let prefix = if resource == "me" { "/me" } else { "" };
-    let path = match kind { "likes" => "/me/likes".into(),"tracks" if resource == "me" => "/me/tracks".into(),"playlists" => format!("{prefix}/playlists/{id}"),"albums" if resource == "me" => format!("/me/albums/{id}"),"albums" => format!("/albums/{id}"),_ => format!("/tracks/{id}") };
-    let mut next = Some(format!("{API}{path}")); let fallback = match kind { "likes" => "Мне нравится · SoundCloud", "tracks" if resource == "me" => "Загруженные треки · SoundCloud", "albums" => "Сохранённый альбом · SoundCloud", _ => "Плейлист · SoundCloud" }; let mut title = fallback.to_string();
-    let mut entries = Vec::new(); let mut warnings = Vec::new(); let mut total = None; let mut complete = false; let mut metadata = Value::Null;
-    let mut seen = HashSet::new(); let mut count = 0; let mut failures = 0;
+    Ok(CollectionTarget { resource, kind, id })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CollectionSeed { Tracks(String), Playlist { metadata: String, tracks: String } }
+
+fn collection_seed(resource: &str, kind: &str, id: &str) -> Result<CollectionSeed,String> {
+    match (resource,kind) {
+        ("me","likes") => Ok(CollectionSeed::Tracks(format!("{API}/me/likes/tracks"))),
+        ("me","tracks") => Ok(CollectionSeed::Tracks(format!("{API}/me/tracks"))),
+        ("me","playlists") | ("me","albums") | ("public","playlists") | ("public","albums") => {
+            // The current API exposes every playlist/album through playlist
+            // URNs. `/me/albums` and numeric `/playlists/{id}` are legacy.
+            let urn = format!("soundcloud:playlists:{id}");
+            Ok(CollectionSeed::Playlist { metadata: format!("{API}/playlists/{urn}"), tracks: format!("{API}/playlists/{urn}/tracks") })
+        }
+        _ => Err("Некорректная коллекция SoundCloud.".into()),
+    }
+}
+
+fn page_rows(value: &Value) -> Result<Vec<&Value>,String> {
+    if let Some(items) = value.as_array() { Ok(items.iter().collect()) }
+    else { value["collection"].as_array().map(|items| items.iter().collect()).ok_or("SoundCloud не вернул страницу коллекции.".into()) }
+}
+
+fn next_page(value: &Value) -> Option<&str> {
+    value["next_href"].as_str().filter(|href| !href.is_empty())
+}
+
+pub async fn soundcloud_owner_collection(actor: AppHandle, url: &str) -> Result<Collection,String> {
+    let epoch = GENERATION.load(Ordering::SeqCst);
+    let target = collection_target(url)?;
+    let (resource,kind,id) = (target.resource,target.kind,target.id);
+    let seed = collection_seed(resource,kind,id)?;
+    let (title,description,artwork,source_url,mut total,mut next) = match seed {
+        CollectionSeed::Tracks(path) => {
+            let mut address = Url::parse(&path).map_err(|_| "Некорректный адрес SoundCloud.".to_string())?; separator(&mut address);
+            let fallback = if kind == "likes" { "Мне нравится · SoundCloud" } else { "Загруженные треки · SoundCloud" };
+            (fallback.to_string(),String::new(),None,String::new(),None,Some(address.to_string()))
+        }
+        CollectionSeed::Playlist { metadata: metadata_path, tracks: tracks_path } => {
+            let mut metadata_url = Url::parse(&metadata_path).map_err(|_| "Некорректный адрес SoundCloud.".to_string())?;
+            metadata_url.query_pairs_mut().append_pair("show_tracks","false");
+            let metadata = bearer(&actor,metadata_url.as_str(),epoch).await?;
+            if metadata["kind"].as_str().is_some_and(|value| !matches!(value,"playlist"|"album")) { return Err("SoundCloud не подтвердил плейлист.".into()); }
+            let fallback = if kind == "albums" { "Сохранённый альбом · SoundCloud" } else { "Плейлист · SoundCloud" };
+            let title = service_imports::string(&metadata,"title");
+            let title = if title.is_empty() { fallback.to_string() } else { title.chars().take(400).collect() };
+            let description = service_imports::string(&metadata,"description");
+            let artwork = service_imports::soundcloud_artwork(&metadata);
+            let total = metadata["track_count"].as_u64().and_then(|count| usize::try_from(count).ok());
+            let source_url = if resource == "public" { metadata["permalink_url"].as_str().filter(|link| link.starts_with("https://soundcloud.com/")).unwrap_or("").to_string() } else { String::new() };
+            let mut address = Url::parse(&tracks_path).map_err(|_| "Некорректный адрес SoundCloud.".to_string())?; separator(&mut address);
+            (title,description,artwork,source_url,total,Some(address.to_string()))
+        }
+    };
+    let mut entries = Vec::new(); let mut warnings = Vec::new(); let mut complete = false;
+    let mut seen = HashSet::new(); let mut count = 0usize; let mut failures = 0usize;
     for _ in 0..MAX_PAGES {
         let Some(address) = next.take() else { complete = warnings.is_empty(); break };
         if !seen.insert(address.clone()) { warnings.push("SoundCloud повторил страницу. Полученная часть сохранена.".into()); break; }
-        let value = match bearer(&actor,&address,epoch).await { Ok(v) => v, Err(e) if !entries.is_empty() => { valid_generation(epoch)?; warnings.push(e); break }, Err(e) => return Err(e) };
-        let path_part = address["https://api.soundcloud.com".len()..].split('?').next().unwrap_or("");
-        let is_me = matches!(kind,"likes"|"tracks"|"albums") && resource == "me";
-        if count == 0 && !is_me {
-            if metadata.is_null() { metadata=value.clone(); }
-            if !value["id"].is_u64() || value["kind"].as_str()!=Some(if kind=="albums"{"album"}else{"playlist"}) { return Err("SoundCloud не подтвердил плейлист или альбом.".into()); }
-            if metadata["title"].as_str().is_some_and(|s|!s.trim().is_empty()) { title=metadata["title"].as_str().unwrap().chars().take(400).collect(); }
-            if let Some(n)=metadata["track_count"].as_u64() { total=Some(n as usize); }
-            if metadata["tracks"].is_array() { complete=true; break; }
-            next=Some(format!("{API}/{}/{id}/tracks?linked_partitioning=true&limit=50",if kind=="albums"{"albums"}else{"playlists"})); continue;
-        }
-        if path_part.contains("/tracks") { complete = value["next_href"].is_null() && warnings.is_empty(); }
-        else if path_part=="/me/albums" || path_part.starts_with("/me/playlists") { total=Some(0);  }
-        if let Some(n)=metadata["track_count"].as_u64().and_then(|n|usize::try_from(n).ok()) { total=Some(n); } else if metadata.is_array() { total=Some(metadata.as_array().unwrap().len()); } else if let Some(t)=metadata["tracks"].as_array() { total=Some(t.len()); }
-        if metadata["collection"].as_array().is_none() && total.is_none() && metadata["tracks"].as_array().is_none() && total != Some(0) { return Err("SoundCloud не подтвердил размер коллекции.".into()); }
-        let mut more = None; let items = if kind == "playlists" && resource=="public" { value["tracks"].as_array().map(|a|a.iter().take(MAX_ITEMS).collect()).unwrap_or_default() } else if kind=="albums" && is_me && path_part=="/me/albums" { if !value["next_href"].is_null() { warnings.push("Список альбомов ограничен первой страницей.".into()); } continue; } else if is_me && path_part.contains("/tracks") || kind=="tracks" && is_me { rows(&value,&mut more)? } else if kind=="albums" || kind=="playlists" && resource=="me" { value["tracks"].as_array().map(|a|a.iter().take(MAX_ITEMS).collect()).unwrap_or_default() } else { rows(&value,&mut more)? };
-        if items.len() > 50 && resource == "me" { return Err("SoundCloud вернул слишком большую страницу. Обновите коллекцию.".into()); }
-        if resource == "me" && kind != "albums" && is_paged(&value, kind) && items.is_empty() && value["next_href"].is_null() && total != Some(count) { warnings.push("SoundCloud не подтвердил конец списка. Полученная часть сохранена.".into()); break; }
-        let (batch_limit, page) = if is_paged(&value, kind) { (50, items.len()) } else { (MAX_ITEMS, MAX_ITEMS) };
-        if page > batch_limit { return Err("SoundCloud вернул слишком большую страницу. Обновите коллекцию.".into()); }
+        let value = match bearer(&actor,&address,epoch).await { Ok(value) => value, Err(error) if !entries.is_empty() => { valid_generation(epoch)?; warnings.push(error); break }, Err(error) => return Err(error) };
+        let items = match page_rows(&value) { Ok(items) => items, Err(error) if !entries.is_empty() => { warnings.push(error); break }, Err(error) => return Err(error) };
         for raw in &items {
             if count >= MAX_ITEMS { warnings.push("За один раз можно импортировать до 20 000 записей.".into()); break; }
-            let row=raw.get("track").unwrap_or(raw);
-            if let Some(entry) = track(row,count) { entries.push(entry); } else { failures += 1; } count += 1;
+            let row = raw.get("track").unwrap_or(raw);
+            match track(row,entries.len()) { Some(entry) => entries.push(entry), None => failures += 1 }
+            count += 1;
         }
-        if path_part=="/me/albums" { next=value["next_href"].as_str().map(str::to_string); if next.is_none() { total=Some(0); complete=true; break; } continue; }
-
-        if is_me && !path_part.contains("/tracks") && total.is_none() { total=Some(0); for raw in &items { if let Some(n)=raw.get("track_count").and_then(Value::as_u64) { total=Some(total.unwrap_or(0)+n as usize); } } }
-        if !warnings.is_empty() { break; }
-        if let Some(marker)=more { if value["next_href"].as_str() == Some(&marker) || rows_len(&value) == 0 { warnings.push("SoundCloud повторил страницу. Полученная часть сохранена.".into()); break; } next = value["next_href"].as_str().map(str::to_string); }
+        if count >= MAX_ITEMS { break; }
+        if let Some(href) = next_page(&value) {
+            let parsed = api_url(href,&API)?;
+            if parsed.as_str() == address || items.is_empty() { warnings.push("SoundCloud повторил страницу. Полученная часть сохранена.".into()); break; }
+            next = Some(parsed.to_string());
+        } else { complete = true; break; }
     }
     if next.is_some() && warnings.is_empty() { warnings.push("Полученная часть достигла лимита пагинации.".into()); }
-    if failures > 0 { complete=false; warnings.push(format!("Несколько записей ({failures}) не относятся к трекам и не добавлены. Исходные позиции остальных сохранены.")); }
-    if entries.is_empty() && count != 0 && total != Some(0) { return Err("В коллекции SoundCloud не удалось прочитать допустимые записи.".into()); }
-    if warnings.is_empty() && (total.is_some_and(|t| t != count) || total.is_none()) { warnings.push("Размер коллекции не подтверждён. Полученная часть сохранена.".into()); }
-    if warnings.is_empty() && total == Some(count) { complete=true; }
+    if failures > 0 { complete = false; warnings.push(format!("Несколько записей ({failures}) не относятся к трекам и не добавлены. Исходные позиции остальных сохранены.")); }
+    if let Some(expected) = total {
+        if expected != count && warnings.is_empty() {
+            complete = false;
+            warnings.push(format!("Получено {count} из {expected} записей. Часть коллекции недоступна."));
+        }
+    }
+    if complete && warnings.is_empty() { total = Some(count); }
+    if entries.is_empty() && total.unwrap_or(count) > 0 { return Err("В коллекции SoundCloud не удалось прочитать допустимые записи.".into()); }
+    let complete = complete && warnings.is_empty() && failures == 0 && total.is_none_or(|expected| expected == count);
     valid_generation(epoch)?;
-    Ok(Collection { service:"soundcloud".into(),source_id:format!("{resource}:{kind}:{id}"),source_url:if resource == "public" { format!("https://soundcloud.com/{}/{id}",if kind == "albums" { "albums" }else{"playlists"}) } else { String::new() },title,description:service_imports::string(&metadata,"description"),artwork:service_imports::soundcloud_artwork(&metadata),total,complete,warnings,entries })
+    Ok(Collection { service:"soundcloud".into(),source_id:format!("{resource}:{kind}:{id}"),source_url,title,description,artwork,total,complete,warnings,entries })
 }
-fn is_paged(value: &Value, _kind: &str) -> bool { value.get("collection").is_some() }
 

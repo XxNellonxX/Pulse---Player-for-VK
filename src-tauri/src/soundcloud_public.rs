@@ -248,6 +248,27 @@ impl PublicSoundCloud {
         Ok(release)
     }
 
+    /// Resolves a public SoundCloud playlist permalink (or short link) through
+    /// the public web API and hydrates its tracks. Used by the playlist importer
+    /// when the user has not connected a personal SoundCloud account.
+    pub async fn resolve_release(&self, permalink: &str) -> Result<SoundCloudRelease, CatalogError> {
+        let permalink = validate_permalink(permalink)?;
+        let mut url = api_url("/resolve")?;
+        url.query_pairs_mut().append_pair("url", &permalink);
+        let value = self.api_json(url, true).await?;
+        if value
+            .get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind != "playlist")
+        {
+            return Err(CatalogError::InvalidRequest);
+        }
+        let mut release = parse_release_metadata(&value)?;
+        let ids = release_track_ids(&value)?;
+        release.tracks = self.release_tracks(&ids).await?;
+        Ok(release)
+    }
+
     async fn release_tracks(&self, ids: &[String]) -> Result<Vec<Candidate>, CatalogError> {
         let mut unique = Vec::new();
         let mut seen = HashSet::new();

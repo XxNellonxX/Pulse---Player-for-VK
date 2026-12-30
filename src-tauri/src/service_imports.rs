@@ -124,7 +124,7 @@ fn save_tokens(value: &Tokens, epoch: u64) -> Result<(), String> {
 }
 fn http() -> Result<Client, String> {
     Client::builder().redirect(Policy::none()).connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(25)).user_agent("Pulse/0.5 collection-metadata")
+        .timeout(Duration::from_secs(25)).user_agent(concat!("Pulse/", env!("CARGO_PKG_VERSION"), " collection-metadata"))
         .build().map_err(|_| "Не удалось подготовить соединение с музыкальным сервисом.".into())
 }
 async fn bounded(response: Response) -> Result<Vec<u8>, String> {
@@ -463,9 +463,44 @@ pub(super) fn soundcloud_entry(raw: &Value, id: String, position: usize) -> Opti
     Some(Entry { source_id:id, title, artists:artist, album:String::new(), duration:if duration.is_finite() && duration > 0. { duration } else { 0. }, position,
         isrc:raw["publisher_metadata"]["isrc"].as_str().map(str::to_string), explicit:raw["publisher_metadata"]["explicit"].as_bool().or(raw["explicit"].as_bool()), artwork, added_at:None })
 }
+fn soundcloud_candidate_entry(candidate: &crate::soundcloud_catalog::Candidate, position: usize) -> Option<Entry> {
+    if candidate.id.is_empty() || !candidate.id.bytes().all(|ch| ch.is_ascii_digit()) { return None; }
+    let title = candidate.title.trim();
+    let artist = candidate.artist.trim();
+    if title.is_empty() || artist.is_empty() { return None; }
+    Some(Entry {
+        source_id: candidate.id.clone(),
+        title: title.chars().take(400).collect(),
+        artists: vec![artist.chars().take(200).collect()],
+        album: String::new(),
+        duration: if candidate.duration.is_finite() && candidate.duration > 0.0 { candidate.duration } else { 0.0 },
+        position,
+        isrc: candidate.isrc.clone(),
+        explicit: candidate.explicit,
+        artwork: candidate.artwork_url.clone(),
+        added_at: None,
+    })
+}
 async fn soundcloud_collection(actor: AppHandle, url: String, epoch: u64) -> Result<Collection,String> {
     let result = crate::soundcloud_owner::soundcloud_owner_collection(actor,&url).await?;
     assert_generation(epoch)?; Ok(result)
+}
+async fn soundcloud_public_collection(app: AppHandle, permalink: String, epoch: u64) -> Result<Collection,String> {
+    let catalog = crate::soundcloud_player::catalog(&app)?;
+    let release = catalog.resolve_public_release(&permalink).await.map_err(|error| error.to_string())?;
+    assert_generation(epoch)?;
+    let mut entries = Vec::new();
+    let mut failures = 0usize;
+    for (position,candidate) in release.tracks.iter().enumerate() {
+        match soundcloud_candidate_entry(candidate,position) { Some(entry) => entries.push(entry), None => failures += 1 }
+    }
+    let total = release.track_count.and_then(|count| usize::try_from(count).ok()).or(Some(release.tracks.len()));
+    if entries.is_empty() && total.unwrap_or(0) > 0 { return Err("В плейлисте SoundCloud не удалось прочитать допустимые треки.".into()); }
+    let mut warnings = Vec::new();
+    if failures > 0 { warnings.push(format!("Несколько записей ({failures}) не относятся к трекам и не добавлены.")); }
+    if total.is_some_and(|count| count != entries.len()) && warnings.is_empty() { warnings.push(format!("Получено {} из {} записей. Часть плейлиста недоступна.",entries.len(),total.unwrap_or(0))); }
+    let complete = warnings.is_empty();
+    Ok(Collection { service:"soundcloud".into(), source_id:format!("public:playlists:{}",release.id), source_url:release.permalink_url.unwrap_or(permalink), title:release.title, description:String::new(), artwork:release.artwork_url, total, complete, warnings, entries })
 }
 fn public_source(input: &str) -> Result<PublicSource, String> {
     if input.len() > 4096 { return Err("Ссылка слишком длинная.".into()); }
@@ -486,9 +521,14 @@ fn public_source(input: &str) -> Result<PublicSource, String> {
                 return Ok(PublicSource::Yandex(segments[1].into(), segments[3].into()));
             }
         }
+        "soundcloud.com" | "www.soundcloud.com" | "on.soundcloud.com" => {
+            let playlist_link = url.host_str() == Some("on.soundcloud.com")
+                || (segments.len() == 3 && segments[1] == "sets");
+            if playlist_link { return Ok(PublicSource::SoundCloud(url.to_string())); }
+        }
         _ => {},
     }
-    Err("Нужна ссылка вида open.spotify.com/playlist/… или music.yandex.ru/users/…/playlists/…. Для новых коротких ссылок Яндекса откройте плейлист и скопируйте полную ссылку либо импортируйте экспорт.".into())
+    Err("Нужна ссылка вида open.spotify.com/playlist/…, music.yandex.ru/users/…/playlists/… или soundcloud.com/…/sets/…. Для новых коротких ссылок Яндекса откройте плейлист и скопируйте полную ссылку либо импортируйте экспорт.".into())
 }
 fn embed_data(html: &str) -> Result<Value, String> {
     let start = html.find("<script id=\"__NEXT_DATA__\"").or_else(|| html.find("<script id='__NEXT_DATA__'"))
@@ -625,7 +665,7 @@ pub async fn read_service_playlist(app: AppHandle, url: String) -> Result<Collec
             // Fixed HTTPS API origin; no caller-supplied URL or redirect receives credentials.
             yandex_public_collection(&owner, &kind, epoch).await
         }
-        PublicSource::SoundCloud(id) => soundcloud_collection(app,format!("pulse:soundcloud:public:playlists:{id}"),epoch).await,
+        PublicSource::SoundCloud(permalink) => soundcloud_public_collection(app,permalink,epoch).await,
     }
 }
 
@@ -660,7 +700,9 @@ mod tests {
     fn provider_urls_cannot_escape_or_inject_paths() {
         assert_eq!(public_source("https://open.spotify.com/intl-ru/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc").unwrap(), PublicSource::Spotify("37i9dQZF1DXcBWIGoYBM5M".into()));
         assert_eq!(public_source("https://music.yandex.ru/users/test.user/playlists/123").unwrap(), PublicSource::Yandex("test.user".into(), "123".into()));
-        for url in ["https://open.spotify.com.evil.test/playlist/37i9dQZF1DXcBWIGoYBM5M", "http://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", "https://secret@open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", "https://music.yandex.ru/users/a%2Fb/playlists/1", "https://music.yandex.ru/users/a/playlists/1/extra", "https://127.0.0.1/playlist/x"] { assert!(public_source(url).is_err(), "{url}"); }
+        assert_eq!(public_source("https://soundcloud.com/artist/sets/night").unwrap(), PublicSource::SoundCloud("https://soundcloud.com/artist/sets/night".into()));
+        assert_eq!(public_source("https://on.soundcloud.com/abc").unwrap(), PublicSource::SoundCloud("https://on.soundcloud.com/abc".into()));
+        for url in ["https://open.spotify.com.evil.test/playlist/37i9dQZF1DXcBWIGoYBM5M", "http://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", "https://secret@open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", "https://music.yandex.ru/users/a%2Fb/playlists/1", "https://music.yandex.ru/users/a/playlists/1/extra", "https://soundcloud.com/artist/track", "https://soundcloud.com/artist/sets/night/extra", "https://soundcloud.com.evil.test/artist/sets/night", "https://on.soundcloud.com.evil.test/abc", "https://127.0.0.1/playlist/x"] { assert!(public_source(url).is_err(), "{url}"); }
         for url in ["https://evil.test/v1/me/tracks", "https://api.spotify.com@evil.test/v1/me/tracks", "https://api.spotify.com:444/v1/me/tracks", "https://api.spotify.com/api/token", "https://api.spotify.com/v1/me#token"] { assert!(spotify_api_url(url).is_err(), "{url}"); }
     }
     #[test]

@@ -1,7 +1,7 @@
 {
   "name": "vk-player-desktop",
-  "version": "1.0.0",
-  "description": "Pulse music player for Windows and macOS, built with Tauri and a shared React interface.",
+  "version": "1.0.1",
+  "description": "Pulse music player for Windows, macOS and Android, built with Tauri and a shared React interface.",
   "private": true,
   "type": "module",
   "scripts": {

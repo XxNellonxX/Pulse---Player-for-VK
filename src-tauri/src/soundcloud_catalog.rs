@@ -598,6 +598,10 @@ impl SoundCloudCatalog {
         self.public.release(release_id).await
     }
 
+    pub async fn resolve_public_release(&self, permalink: &str) -> Result<SoundCloudRelease, CatalogError> {
+        self.public.resolve_release(permalink).await
+    }
+
     async fn search_primary(
         &self,
         query: &str,

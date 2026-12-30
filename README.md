@@ -5,15 +5,23 @@
 и 17 темами. Windows использует системный WebView2, macOS — WKWebView,
 Android — системный WebView.
 
-**[Pulse 1.0.0 для Windows опубликован](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v1.0.0).**
+**[Pulse 1.0.1 для Windows опубликован](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v1.0.1).**
 Сборка для Android и пакеты macOS выходят отдельно следом за ПК-релизом.
 
-- [Windows x64 — установщик EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.0/VK.Player_1.0.0_x64-setup.exe).
-- [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.0](docs/releases/1.0.0.md).
+- [Windows x64 — установщик EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.1/VK.Player_1.0.1_x64-setup.exe).
+- [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.1](docs/releases/1.0.1.md).
 
 Для обновления завершите Pulse и установите новую версию поверх предыдущей.
 Идентификатор приложения и папки данных остаются прежними. Библиотека и
 настройки сохраняются, сессия VK действует, пока её принимает VK.
+
+**В 1.0.1 для Windows:** исправлены адреса и формат идентификаторов SoundCloud
+для личных коллекций, лайков, загруженных треков, плейлистов и подписок;
+публичный плейлист принимается по ссылке `/sets/…` или `on.soundcloud.com/…`;
+исправлена подсказка поля импорта. Подписанный arm64 APK 1.0.1 собран из
+того же исходника и проверен обновлением на эмуляторе Android.
+[Описание 1.0.1](docs/releases/1.0.1.md) и
+[отчёт о проверке](docs/release-1.0.1-verification.md).
 
 **В 1.0.0 для Windows:** собственный заголовок окна Pulse, тонкая полоса
 прокрутки без плашки процентов, перемотка нажатием на строку текста, ускоренный
