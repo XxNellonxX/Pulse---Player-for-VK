@@ -1,5 +1,5 @@
 /** Metadata only. Provider audio URLs, OAuth tokens and preview clips never enter this contract. */
-export type ImportService = 'spotify' | 'yandex';
+export type ImportService = 'spotify' | 'yandex' | 'soundcloud';
 export type ServicePlaylistEntry = {
   sourceId: string; title: string; artists: string[]; album: string; duration: number;
   position: number; isrc?: string; explicit?: boolean; artwork?: string; addedAt?: number;
@@ -9,8 +9,8 @@ export type ServicePlaylistSource = {
   description?: string; artwork?: string; total: number | null; complete: boolean;
   warnings: string[]; entries: ServicePlaylistEntry[];
 };
-export type ServiceAccountStatus = { configured: boolean; connected: boolean; message: string; userName?: string };
-export type ServiceImportStatus = { spotify: ServiceAccountStatus; yandex: ServiceAccountStatus };
+export type ServiceAccountStatus = { configured: boolean; connected: boolean; message: string; userName?: string; redirectUri?: string };
+export type ServiceImportStatus = { spotify: ServiceAccountStatus; yandex: ServiceAccountStatus; soundcloud?: ServiceAccountStatus };
 export type ServicePlaylistDescriptor = {
   service: ImportService; sourceId: string; sourceUrl: string; title: string;
   total: number | null; artwork?: string;

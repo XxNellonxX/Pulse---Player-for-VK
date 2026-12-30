@@ -142,7 +142,7 @@ try {
     await f.section.getByText(/Файл ключей импортирован/).waitFor();
     await cleared(f);
     await f.section.getByText('Ключи сохранены', { exact: true }).first().waitFor();
-    assert.equal(await f.section.getByText('Авторизация и поиск проверены', { exact: true }).count(), 0);
+    assert.equal(await f.section.getByText('Доступ к SoundCloud проверен', { exact: true }).count(), 0);
     assert.equal((await mock(f)).checks, 0); assert.equal((await mock(f)).saves, 0);
   });
   await check('invalid file retains draft input and presents the safe native error', { mode: 'error' }, async f => {
@@ -155,7 +155,7 @@ try {
     await fill(f); await action(f, 'save').click();
     await f.section.getByText('Настройки сохранены', { exact: true }).waitFor();
     await cleared(f); assert.equal((await mock(f)).checks, 0); assert.equal((await mock(f)).saves, 1);
-    assert.equal(await f.section.getByText('Авторизация и поиск проверены', { exact: true }).count(), 0);
+    assert.equal(await f.section.getByText('Доступ к SoundCloud проверен', { exact: true }).count(), 0);
   });
   await check('failed manual save preserves fields and cannot claim success', { mode: 'error' }, async f => {
     await fill(f); await action(f, 'save').click();
@@ -168,23 +168,23 @@ try {
   });
   await check('successful check has a separate verified state and runs once', { configured: true }, async f => {
     await action(f, 'check').click();
-    await f.section.getByText('Авторизация и поиск проверены', { exact: true }).waitFor();
+    await f.section.getByText('Доступ к SoundCloud проверен', { exact: true }).waitFor();
     await f.page.waitForTimeout(350);
     const actual = await mock(f); assert.equal(actual.checks, 1); assert.equal(actual.imports, 0); assert.equal(actual.saves, 0);
   });
   await check('a failed check does not turn saved credentials into verified access', { configured: true, mode: 'error' }, async f => {
     await action(f, 'check').click();
     await f.section.getByRole('alert').filter({ hasText: /SoundCloud отклонил ключи/ }).waitFor();
-    assert.equal(await f.section.getByText('Авторизация и поиск проверены', { exact: true }).count(), 0);
+    assert.equal(await f.section.getByText('Доступ к SoundCloud проверен', { exact: true }).count(), 0);
     await f.page.evaluate(() => { window.__credentialsQa.mode = 'success'; });
-    await action(f, 'check').click(); await f.section.getByText('Авторизация и поиск проверены', { exact: true }).waitFor();
+    await action(f, 'check').click(); await f.section.getByText('Доступ к SoundCloud проверен', { exact: true }).waitFor();
     assert.equal(await f.section.getByRole('alert').count(), 0); assert.equal((await mock(f)).checks, 2);
   });
   await check('a later failed check revokes the previous verified badge', { configured: true }, async f => {
-    await action(f, 'check').click(); await f.section.getByText('Авторизация и поиск проверены', { exact: true }).waitFor();
+    await action(f, 'check').click(); await f.section.getByText('Доступ к SoundCloud проверен', { exact: true }).waitFor();
     await f.page.evaluate(() => { window.__credentialsQa.mode = 'error'; });
     await action(f, 'check').click(); await f.section.getByRole('alert').waitFor();
-    assert.equal(await f.section.getByText('Авторизация и поиск проверены', { exact: true }).count(), 0);
+    assert.equal(await f.section.getByText('Доступ к SoundCloud проверен', { exact: true }).count(), 0);
   });
   await check('in-flight import blocks repeated import, save and verification', { configured: true, hold: 'import' }, async f => {
     await action(f, 'import').click(); await f.page.waitForFunction(() => !!window.__credentialsQa.pending.import);
@@ -201,7 +201,7 @@ try {
     await action(f, 'check').click(); await f.page.waitForFunction(() => !!window.__credentialsQa.pending.check);
     for (const operation of ['import', 'save', 'check']) assert.equal(await action(f, operation).isDisabled(), true);
     await settle(f, 'check', { configured: true, proxy: false, message: 'Проверка завершена' });
-    await f.section.getByText('Авторизация и поиск проверены', { exact: true }).waitFor();
+    await f.section.getByText('Доступ к SoundCloud проверен', { exact: true }).waitFor();
     assert.equal((await mock(f)).imports, 0); assert.equal((await mock(f)).saves, 0);
   });
   await check('in-flight save cannot start import or verification', { hold: 'save' }, async f => {
@@ -223,7 +223,7 @@ try {
     await action(f, 'check').click(); await f.page.waitForFunction(() => !!window.__credentialsQa.pending.check);
     await remount(f); await settle(f, 'check', { configured: true, proxy: false, message: 'STALE_CHECK_RESPONSE' });
     await f.page.waitForTimeout(80);
-    assert.equal(await f.section.getByText(/STALE_CHECK_RESPONSE|Авторизация и поиск проверены/).count(), 0);
+    assert.equal(await f.section.getByText(/STALE_CHECK_RESPONSE|Доступ к SoundCloud проверен/).count(), 0);
   });
   await check('late rejected IPC after unmount produces no stale error or exception', { hold: 'import' }, async f => {
     await action(f, 'import').click(); await f.page.waitForFunction(() => !!window.__credentialsQa.pending.import);

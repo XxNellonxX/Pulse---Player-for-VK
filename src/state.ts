@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AppSettings, PersistedState, Track, VkSnapshot } from './shared/contracts'
+import type { AppSettings, PersistedState, SoundCloudTrackRef, Track, VkSnapshot, YandexTrackRef } from './shared/contracts'
 import { normalizeEqualizer } from './shared/equalizer'
 import { normalizeCollections } from './shared/collectionImports'
 import { normalizeLanguageFields, preserveLanguageFields } from './shared/language'
@@ -7,7 +7,8 @@ import { normalizeLanguageFields, preserveLanguageFields } from './shared/langua
 export const defaultSettings: AppSettings = {
   theme: 'dark', style: 'minimal', accent: '#bdff62', density: 'comfortable', textScale: 1,
   reducedMotion: false, volume: 0.7, repeat: 'off', shuffle: false, closeToTray: false,
-  autoplay: false, autoSkip: true, equalizer: normalizeEqualizer(undefined), preferSoundCloud: true, preferExplicit: true,
+  autoplay: false, autoSkip: true, equalizer: normalizeEqualizer(undefined), visualizerEnabled: false, ambientEffects: true, preferSoundCloud: true, preferExplicit: false,
+  networkBypass: false,
 }
 export const initialState: PersistedState = {
   version: 1, tracks: [], playlists: [], history: [], queue: [], currentTrackId: null,
@@ -29,26 +30,71 @@ export function normalizeSettings(value: unknown): AppSettings {
     closeToTray: input.closeToTray === true, autoplay: input.autoplay === true,
     autoSkip: typeof input.autoSkip === 'boolean' ? input.autoSkip : defaultSettings.autoSkip,
     equalizer: normalizeEqualizer(input.equalizer),
-    preferSoundCloud: input.preferSoundCloud !== false, preferExplicit: input.preferExplicit !== false,
+    visualizerEnabled: input.visualizerEnabled === true,
+    ambientEffects: input.ambientEffects !== false,
+    // Retain the legacy field for profile compatibility, but do not restore
+    // the removed uncensored mode from an older saved profile.
+    preferSoundCloud: input.preferSoundCloud !== false, preferExplicit: false,
+    networkBypass: input.networkBypass === true,
   }
 }
 function normalizeTrack(value: unknown): Track | null {
   if (!value || typeof value !== 'object') return null
   const item = value as Partial<Track>
   if (typeof item.id !== 'string' || !item.id) return null
+  const source = item.source === 'vk' ? 'vk' : item.source === 'soundcloud' ? 'soundcloud' : item.source === 'yandex' ? 'yandex' : 'local'
+  let soundcloud: SoundCloudTrackRef | undefined
+  if (source === 'soundcloud') {
+    const ref = item.soundcloud
+    const uploader = ref?.uploader
+    if (!ref || typeof ref.id !== 'string' || !/^[1-9]\d{0,19}$/.test(ref.id) || item.id !== `sc-${ref.id}`) return null
+    if (uploader && (typeof uploader.id !== 'string' || !/^[1-9]\d{0,19}$/.test(uploader.id) || typeof uploader.username !== 'string' || !uploader.username.trim())) return null
+    soundcloud = {
+      id: ref.id,
+      permalinkUrl: typeof ref.permalinkUrl === 'string' && /^https:\/\/(?:(?:www|m)\.)?soundcloud\.com\//i.test(ref.permalinkUrl) ? ref.permalinkUrl : undefined,
+      uploader: uploader ? {
+        id: uploader.id, username: uploader.username.slice(0, 200),
+        permalinkUrl: typeof uploader.permalinkUrl === 'string' && /^https:\/\/(?:(?:www|m)\.)?soundcloud\.com\//i.test(uploader.permalinkUrl) ? uploader.permalinkUrl : undefined,
+        avatarUrl: typeof uploader.avatarUrl === 'string' && /^https:\/\//i.test(uploader.avatarUrl) ? uploader.avatarUrl : undefined,
+        fullName: typeof uploader.fullName === 'string' ? uploader.fullName.slice(0, 200) : undefined,
+        followers: Number.isFinite(Number(uploader.followers)) ? Math.max(0, Number(uploader.followers)) : undefined,
+        trackCount: Number.isFinite(Number(uploader.trackCount)) ? Math.max(0, Number(uploader.trackCount)) : undefined,
+        description: typeof uploader.description === 'string' ? uploader.description.slice(0, 2000) : undefined,
+        verified: uploader.verified === true,
+      } : undefined,
+      streamable: ref.streamable === true,
+      searchResult: ref.searchResult === true,
+      inLibrary: ref.inLibrary === true,
+    }
+  }
+  let yandex: YandexTrackRef | undefined
+  if (source === 'yandex') {
+    const ref = item.yandex
+    const rawId = ref?.id || item.id.replace(/^ya-/, '')
+    if (!/^[1-9]\d{0,18}$/.test(rawId) || item.id !== `ya-${rawId}`) return null
+    yandex = {
+      id: rawId,
+      albumId: typeof ref?.albumId === 'string' && /^[1-9]\d{0,18}$/.test(ref.albumId) ? ref.albumId : undefined,
+      webUrl: typeof ref?.webUrl === 'string' && /^https:\/\/music\.yandex\.(?:ru|com|kz|by|uz)\//.test(ref.webUrl) ? ref.webUrl : undefined,
+      inLibrary: ref?.inLibrary === true,
+      previewOnly: ref?.previewOnly === true,
+      previewDuration: Number.isFinite(Number(ref?.previewDuration)) ? Math.max(0, Number(ref?.previewDuration)) : undefined,
+    }
+  }
   return {
     id: item.id, title: typeof item.title === 'string' && item.title.trim() ? item.title : 'Без названия',
     artist: typeof item.artist === 'string' && item.artist.trim() ? item.artist : 'Неизвестный исполнитель',
     album: typeof item.album === 'string' ? item.album : '', duration: Number.isFinite(Number(item.duration)) ? Number(item.duration) : 0,
     artwork: typeof item.artwork === 'string' ? item.artwork : undefined, url: typeof item.url === 'string' ? item.url : '',
-    source: item.source === 'vk' ? 'vk' : 'local', addedAt: Number.isFinite(Number(item.addedAt)) ? Number(item.addedAt) : Date.now(),
-    available: item.available !== false, remote: item.remote,
+    source, addedAt: Number.isFinite(Number(item.addedAt)) ? Number(item.addedAt) : Date.now(),
+    available: source === 'soundcloud' ? soundcloud?.streamable === true : item.available !== false, remote: item.remote,
+    soundcloud, yandex,
     version: typeof item.version === 'string' ? item.version.slice(0, 200) : undefined,
     isrc: typeof item.isrc === 'string' ? item.isrc : undefined,
     explicit: typeof item.explicit === 'boolean' ? item.explicit : undefined,
     artistCard: item.artistCard === 'present' || item.artistCard === 'absent' ? item.artistCard : 'unknown',
     ...normalizeLanguageFields(item),
-    artistRefs: Array.isArray(item.artistRefs) ? item.artistRefs.filter(ref => ref && typeof ref.id === 'string' && /^[\w-]{1,100}$/.test(ref.id) && typeof ref.name === 'string').slice(0, 20) : undefined,
+    artistRefs: Array.isArray(item.artistRefs) ? item.artistRefs.filter(ref => ref && typeof ref.id === 'string' && /^[\w-]{1,100}$/.test(ref.id) && typeof ref.name === 'string').slice(0, 20).map(ref => ({ id: ref.id, name: ref.name, ...(ref.provider === 'soundcloud' ? { provider: 'soundcloud' as const } : {}) })) : undefined,
   }
 }
 export function hydrateState(value: unknown): PersistedState {
@@ -89,7 +135,7 @@ export function applyVkSnapshot(previous: PersistedState, snapshot: VkSnapshot):
 export function stripVkState(previous: PersistedState): PersistedState {
   return hydrateState({ ...previous, tracks: previous.tracks.filter(track => track.source !== 'vk'), playlists: previous.playlists.filter(playlist => !playlist.remote) })
 }
-export function useLibraryState() {
+export function useLibraryState(getCloseSnapshot?: () => PersistedState | null) {
   const [state, setState] = useState<PersistedState>(initialState)
   const [ready, setReady] = useState(false)
   const [storageError, setStorageError] = useState('')
@@ -99,16 +145,18 @@ export function useLibraryState() {
   const saving = useRef<Promise<void> | null>(null)
   const latest = useRef(state)
   const canSave = useRef(ready)
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const equalizerTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const positionTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastPersistAt = useRef(0)
   latest.current = state
   canSave.current = ready
-  const persist = useCallback((): Promise<void> => {
+  const persist = useCallback((snapshotOverride?: PersistedState): Promise<void> => {
     if (!canSave.current) return Promise.resolve()
-    if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = null
+    if (equalizerTimer.current) clearTimeout(equalizerTimer.current)
+    if (positionTimer.current) clearTimeout(positionTimer.current)
+    equalizerTimer.current = positionTimer.current = null
     lastPersistAt.current = Date.now()
-    pending.current = latest.current
+    pending.current = snapshotOverride ?? latest.current
     if (saving.current) return saving.current
     saving.current = Promise.resolve().then(async () => {
       // The bridge is asynchronous: an older write must finish before the next
@@ -149,20 +197,28 @@ export function useLibraryState() {
     observed.current = state
     if (state === saved.current) return
     const sameCatalog = previous && previous.version === state.version && previous.tracks === state.tracks && previous.playlists === state.playlists && previous.history === state.history && previous.queue === state.queue && previous.queueSource === state.queueSource && previous.currentTrackId === state.currentTrackId
-    const equalizerOnly = sameCatalog && previous.settings.equalizer !== state.settings.equalizer && Object.keys(previous.settings).every(key => key === 'equalizer' || previous.settings[key as keyof AppSettings] === state.settings[key as keyof AppSettings])
+    const equalizerOnly = sameCatalog && previous.settings.equalizer !== state.settings.equalizer && Object.keys(previous.settings).every(key => key === 'equalizer' || key === 'volume' || previous.settings[key as keyof AppSettings] === state.settings[key as keyof AppSettings])
     if (equalizerOnly) {
       // A slider updates audio immediately. Coalesce disk writes while it is
       // dragged so large libraries are not serialized for every pointer event.
-      saveTimer.current = setTimeout(() => { void persist() }, 250)
-      return () => { if (saveTimer.current) clearTimeout(saveTimer.current) }
+      if (positionTimer.current) { clearTimeout(positionTimer.current); positionTimer.current = null }
+      if (!equalizerTimer.current) equalizerTimer.current = setTimeout(() => { equalizerTimer.current = null; void persist() }, 250)
+      return
     }
     const positionOnly = sameCatalog && previous.settings === state.settings
     if (!positionOnly) { void persist(); return }
     // Checkpoint progress without repeatedly serializing and writing the whole
     // catalog. Pause, hide and close still drain the latest snapshot immediately.
-    saveTimer.current = setTimeout(() => { void persist() }, Math.max(0, 15_000 - (Date.now() - lastPersistAt.current)))
-    return () => { if (saveTimer.current) clearTimeout(saveTimer.current) }
+    // A pending settings write already contains this newer position, so never
+    // cancel it in favour of the much later progress checkpoint.
+    if (equalizerTimer.current || positionTimer.current) return
+    positionTimer.current = setTimeout(() => { positionTimer.current = null; void persist() }, Math.max(0, 15_000 - (Date.now() - lastPersistAt.current)))
   }, [state, ready, persist])
+  useEffect(() => () => {
+    if (equalizerTimer.current) clearTimeout(equalizerTimer.current)
+    if (positionTimer.current) clearTimeout(positionTimer.current)
+    equalizerTimer.current = positionTimer.current = null
+  }, [])
   useEffect(() => {
     const flush = () => { void persist() }
     const hide = () => { if (document.visibilityState === 'hidden') flush() }
@@ -176,8 +232,13 @@ export function useLibraryState() {
     }
   }, [persist])
   useEffect(() => window.desktop?.onCloseRequest?.(async () => {
-    await persist()
-    if (!canSave.current || saved.current !== latest.current) throw new Error('State has not been saved')
-  }), [persist])
-  return { state, setState, ready, storageError, flushState: persist }
+    const snapshot = getCloseSnapshot?.()
+    await persist(snapshot ?? undefined)
+    if (!canSave.current || saved.current !== (snapshot ?? latest.current)) throw new Error('State has not been saved')
+  }), [persist, getCloseSnapshot])
+  const flushVolume = useCallback((snapshot: PersistedState): Promise<void> => {
+    const observedState = observed.current
+    return persist(snapshot).finally(() => { if (observed.current === observedState) observed.current = snapshot })
+  }, [persist])
+  return { state, setState, ready, storageError, flushState: persist, flushVolume }
 }

@@ -49,6 +49,7 @@
   let playbackIntentSequence = 0;
   let direct = null;
   let audioRuntime = null;
+  let audioModules = null;
   function directPlayer() {
     if (!direct) {
       if (typeof w.__PULSE_CREATE_DIRECT_AUDIO__ !== 'function') throw new Error('Прямой аудиоплеер не загрузился. Перезапустите Pulse.');
@@ -519,7 +520,7 @@
   }
   function playback() {
     refreshIdentity();
-    const result = { id: null, requestedId: desiredTrack || null, playing: false, buffering: false, advertising: false, position: 0, duration: 0, buffered: [], bufferedAhead: 0, network: 'idle', error: playbackError, equalizerEnabled: false, equalizerError, ended: false, runId: state.runId };
+    const result = { id: null, requestedId: desiredTrack || null, playing: false, buffering: false, advertising: false, position: 0, duration: 0, buffered: [], bufferedAhead: 0, network: 'idle', error: playbackError, equalizerEnabled: false, equalizerError, visualizerActive: false, visualizerError: null, spectrum: null, ended: false, runId: state.runId };
     if (!account || !direct) return result;
     try {
       const audio = direct.read();
@@ -530,10 +531,50 @@
     // Reuse the same session-owned AudioApi as the artist catalog. Its
     // getById call does not require scanning thousands of library entries.
     if (!audioRuntime) w.webpackChunkvkweb?.push([[`pulse-audio-${Date.now()}-${Math.random()}`], {}, require => { audioRuntime = require; }]);
-    if (typeof audioRuntime !== 'function' || !audioRuntime.m?.[217528] || !audioRuntime.m?.[518943]) return null;
-    const container = audioRuntime(217528)?.ensureDIRootWebContainer?.();
-    const api = container?.resolve?.(audioRuntime(518943)?.AudioApi);
-    return typeof api?.getById === 'function' ? api : null;
+    if (typeof audioRuntime !== 'function' || !audioRuntime.m) return null;
+    // VK occasionally renumbers webpack modules between deployments. Keep the
+    // last known ids as the fast path, then find the same exported services by
+    // name and verify the actual API method before accepting the result.
+    const runtimeKey = id => /^\d+$/.test(String(id)) && Number.isSafeInteger(Number(id)) ? Number(id) : id;
+    const moduleWith = (name, knownId) => {
+      if (knownId != null && Object.prototype.hasOwnProperty.call(audioRuntime.m, knownId)) {
+        try {
+          const value = audioRuntime(runtimeKey(knownId));
+          if (value && value[name]) return { id: runtimeKey(knownId), value };
+        } catch { /* A known id may now belong to another lazy module. */ }
+      }
+      let ids;
+      try { ids = Object.keys(audioRuntime.m); } catch { return null; }
+      for (const id of ids) {
+        let source = '';
+        try { source = String(audioRuntime.m[id]); } catch { /* ignore unreadable module */ }
+        if (!source.includes(name)) continue;
+        try {
+          const value = audioRuntime(runtimeKey(id));
+          if (value && value[name]) return { id: runtimeKey(id), value };
+        } catch { /* A lazy module may require a route that is not loaded yet. */ }
+      }
+      return null;
+    };
+    const cached = audioModules && audioRuntime.m[audioModules.root] && audioRuntime.m[audioModules.audio]
+      ? {
+          root: { id: audioModules.root, value: audioRuntime(runtimeKey(audioModules.root)) },
+          audio: { id: audioModules.audio, value: audioRuntime(runtimeKey(audioModules.audio)) },
+        }
+      : null;
+    const root = cached?.root?.value?.ensureDIRootWebContainer && cached?.audio?.value?.AudioApi
+      ? cached
+      : (() => {
+          const foundRoot = moduleWith('ensureDIRootWebContainer', 942698);
+          const foundAudio = moduleWith('AudioApi', 848973);
+          return foundRoot && foundAudio ? { root: foundRoot, audio: foundAudio } : null;
+        })();
+    if (!root) { audioModules = null; return null; }
+    const container = root.root.value?.ensureDIRootWebContainer?.();
+    const api = container?.resolve?.(root.audio.value?.AudioApi);
+    if (typeof api?.getById !== 'function') { audioModules = null; return null; }
+    audioModules = { root: root.root.id, audio: root.audio.id };
+    return api;
   }
   async function exactTuple(api, track, run, owner, timeout, initialAccess = '', legacyRaw = null) {
     const expected = { owner: integer(track.remote.ownerId), id: integer(track.remote.audioId) };
@@ -920,7 +961,8 @@
       } else if (input.operation === 'equalizer') {
         const value = input.equalizer;
         if (!value || !Array.isArray(value.bands) || value.bands.length !== 10 || value.bands.some(band => typeof band !== 'number' || !Number.isFinite(band)) || typeof value.preamp !== 'number' || !Number.isFinite(value.preamp)) throw new Error('Некорректные параметры эквалайзера.');
-        action = Promise.resolve(directPlayer().equalizer(value)).then(result => { equalizerError = result?.equalizerError || null; reply.equalizerEnabled = result?.equalizerEnabled === true; reply.equalizerError = equalizerError; return result; });
+        if (input.visualizer != null && typeof input.visualizer !== 'boolean') throw new Error('Некорректный параметр визуализатора.');
+        action = Promise.resolve(directPlayer().equalizer(value, input.visualizer)).then(result => { equalizerError = result?.equalizerError || null; reply.equalizerEnabled = result?.equalizerEnabled === true; reply.equalizerError = equalizerError; reply.visualizerActive = result?.visualizerActive === true; reply.visualizerError = result?.visualizerError || null; return result; });
       } else if (input.operation === 'seek') {
         if (typeof input.position !== 'number' || !Number.isFinite(input.position) || input.position < 0) throw new Error('Некорректная позиция.');
         const duration = playback().duration;
@@ -937,7 +979,7 @@
           if (error?.code === 'PULSE_DIRECT_CANCELLED' || playbackIntent !== playbackIntentSequence || commandAccount !== account) { reply.pending = false; return; }
           reply.accepted = false;
           reply.pending = false;
-          if (input.operation === 'equalizer') { reply.equalizerError = equalizerError || 'Эквалайзер недоступен. Трек продолжит играть без обработки.'; return; }
+          if (input.operation === 'equalizer') { reply.equalizerError = equalizerError || 'Эквалайзер недоступен. Трек продолжит играть без обработки.'; reply.visualizerError = 'Живой визуализатор недоступен для этого потока.'; return; }
           reply.error = error instanceof Error && /^(VK |Источник VK |Для этого источника VK |Интерфейс источников VK)/.test(error.message) ? error.message : 'Не удалось воспроизвести доступный источник VK.';
           if (playbackIntent === playbackIntentSequence && commandAccount === account) playbackError = reply.error;
         });
@@ -972,6 +1014,13 @@
       return result;
     },
     command, playback, libraryAction, playlistAction,
+    spectrum() {
+      refreshIdentity();
+      if (!account || !direct) return { id: null, runId: state.runId, spectrum: null };
+      try {
+        return { id: desiredTrack || null, runId: state.runId, spectrum: desiredPlayback === 'playing' && typeof direct.spectrum === 'function' ? direct.spectrum() : null };
+      } catch { return { id: null, runId: state.runId, spectrum: null }; }
+    },
     acceptSearch(raws) {
       refreshIdentity();
       const owner = account;

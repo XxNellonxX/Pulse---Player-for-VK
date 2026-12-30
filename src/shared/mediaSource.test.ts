@@ -6,7 +6,7 @@ import { soundCloudMediaUrl, soundCloudSessionId } from './mediaSource'
 
 // Unmodified upstream file from the actual Cargo dependency, including its
 // MIT/Apache notice. Only Tauri's normal build template values are substituted.
-const core = readFileSync(new URL('../../qa/fixtures/tauri-2.12.4-core.js', import.meta.url), 'utf8')
+const core = readFileSync(new URL('../../qa/fixtures/tauri-2.13.1-core.js', import.meta.url), 'utf8')
 const token = 'a'.repeat(48)
 function actualTauriConverter(os: 'windows' | 'macos', scheme = 'http') {
   const window = { __TAURI_INTERNALS__: {} as { convertFileSrc(path: string, protocol?: string): string } }
@@ -18,7 +18,7 @@ describe('native SoundCloud media capability paths', () => {
   it('uses the exact official Tauri core corresponding to the locked native dependency', () => {
     expect(createHash('sha256').update(core).digest('hex')).toBe('71056442a732cca1f03572ccae96d68e16104c3a591c64de9618cd304e063070')
     const lock = readFileSync(new URL('../../src-tauri/Cargo.lock', import.meta.url), 'utf8')
-    expect(lock).toMatch(/\[\[package\]\]\s+name = "tauri"\s+version = "2\.12\.4"/u)
+    expect(lock).toMatch(/\[\[package\]\]\s+name = "tauri"\s+version = "2\.13\.1"/u)
   })
 
   it.each([

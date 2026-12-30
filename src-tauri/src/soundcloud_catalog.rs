@@ -23,6 +23,8 @@ use std::{
 use tokio::{sync::Mutex, time::timeout};
 use url::Url;
 
+use crate::soundcloud_public::PublicSoundCloud;
+
 const API_HOST: &str = "api.soundcloud.com";
 const TOKEN_HOST: &str = "secure.soundcloud.com";
 const API_BASE: &str = "https://api.soundcloud.com";
@@ -112,12 +114,95 @@ pub struct Candidate {
     pub streamable: bool,
     pub permalink_url: Option<String>,
     pub artwork_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uploader: Option<SoundCloudUploader>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundCloudUploader {
+    pub id: String,
+    pub username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permalink_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub followers: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verified: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogPage {
     pub items: Vec<Candidate>,
+    pub next_href: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundCloudArtist {
+    pub id: String,
+    pub username: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permalink_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub followers: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub following: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playlist_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundCloudArtistPage {
+    pub items: Vec<SoundCloudArtist>,
+    pub next_href: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundCloudRelease {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artwork_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permalink_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uploader: Option<SoundCloudUploader>,
+    pub tracks: Vec<Candidate>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundCloudReleasePage {
+    pub items: Vec<SoundCloudRelease>,
     pub next_href: Option<String>,
 }
 
@@ -137,6 +222,8 @@ pub struct StreamGrant {
     pub sources: Vec<StreamSource>,
     #[serde(skip)]
     pub(crate) cache_scope: PlaybackCacheScope,
+    #[serde(skip)]
+    pub(crate) route: PlaybackRoute,
 }
 
 #[derive(Clone, Serialize)]
@@ -155,11 +242,19 @@ pub struct SoundCloudCatalog {
     client_id: String,
     client_secret: String,
     proxy: Option<String>,
+    public: Arc<PublicSoundCloud>,
     token: Arc<Mutex<Option<AccessToken>>>,
     clients: Arc<Mutex<Vec<CachedClient>>>,
     playback: Arc<StdMutex<PlaybackCache>>,
     stream_locks: Arc<[Mutex<()>; 4]>,
     media_locks: Arc<[Mutex<()>; 4]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlaybackRoute {
+    Managed,
+    Direct,
+    Public,
 }
 
 #[derive(Clone, Copy)]
@@ -300,6 +395,10 @@ fn invalidates_playback(error: &CatalogError) -> bool {
     matches!(error, CatalogError::Unauthorized | CatalogError::Forbidden | CatalogError::NotFound | CatalogError::Expired)
 }
 
+fn public_fallback_allowed(error: &CatalogError) -> bool {
+    !matches!(error, CatalogError::InvalidConfig | CatalogError::InvalidRequest)
+}
+
 fn grant_cache_deadline(managed: bool, started: Instant, server_expiry_ms: Option<u64>, server_remaining_ms: Option<u64>, now_ms: u64, now: Instant) -> Instant {
     if !managed { return started + DIRECT_GRANT_TTL; }
     // A gateway can reuse an existing capability. Its original absolute expiry
@@ -333,8 +432,32 @@ struct AccessToken {
 
 impl SoundCloudCatalog {
     pub fn is_managed(&self) -> bool { self.gateway.is_some() }
+    pub fn mode(&self) -> &'static str {
+        if self.gateway.is_some() {
+            "managed"
+        } else if !self.client_id.is_empty() && !self.client_secret.is_empty() {
+            "direct"
+        } else {
+            "public"
+        }
+    }
+    fn has_primary(&self) -> bool {
+        self.gateway.is_some() || (!self.client_id.is_empty() && !self.client_secret.is_empty())
+    }
+    fn primary_route(&self) -> PlaybackRoute {
+        if self.gateway.is_some() { PlaybackRoute::Managed } else { PlaybackRoute::Direct }
+    }
     pub fn from_gateway(gateway: crate::gateway_client::Gateway) -> Self {
         Self { gateway: Some(gateway), client_id: String::new(), client_secret: String::new(), proxy: None,
+            public: Arc::new(PublicSoundCloud::new()),
+            token: Arc::new(Mutex::new(None)), clients: Arc::new(Mutex::new(Vec::new())),
+            playback: Arc::new(StdMutex::new(PlaybackCache::default())),
+            stream_locks: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
+            media_locks: Arc::new(std::array::from_fn(|_| Mutex::new(()))) }
+    }
+    pub fn public() -> Self {
+        Self { gateway: None, client_id: String::new(), client_secret: String::new(), proxy: None,
+            public: Arc::new(PublicSoundCloud::new()),
             token: Arc::new(Mutex::new(None)), clients: Arc::new(Mutex::new(Vec::new())),
             playback: Arc::new(StdMutex::new(PlaybackCache::default())),
             stream_locks: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
@@ -349,8 +472,19 @@ impl SoundCloudCatalog {
         cache.context = None;
         cache.context_revision = cache.context_revision.max(revision);
     }
+    #[cfg(test)]
     pub fn validate_source(&self, value: &str) -> Result<String, CatalogError> {
-        match &self.gateway { Some(gateway) => gateway.media_url(value).map_err(|_| CatalogError::InvalidRequest), None => validate_media_url(value) }
+        self.validate_source_for(self.primary_route(), value)
+    }
+    pub(crate) fn validate_source_for(&self, route: PlaybackRoute, value: &str) -> Result<String, CatalogError> {
+        match route {
+            PlaybackRoute::Managed => self.gateway.as_ref()
+                .ok_or(CatalogError::InvalidRequest)?
+                .media_url(value)
+                .map_err(|_| CatalogError::InvalidRequest),
+            PlaybackRoute::Direct => validate_media_url(value),
+            PlaybackRoute::Public => self.public.validate_source(value),
+        }
     }
     pub fn uses_proxy(&self) -> bool {
         self.proxy.is_some()
@@ -358,11 +492,15 @@ impl SoundCloudCatalog {
 
     /// Verifies app authorization and one bounded public catalog request.
     /// This intentionally does not claim that a full audio stream is playable.
-    pub async fn check_connection(&self) -> Result<(), CatalogError> {
-        timeout(Duration::from_secs(30), self.search("soundcloud", None, 1))
-            .await
-            .map_err(|_| CatalogError::Network)?
-            .map(|_| ())
+    pub async fn check_connection(&self) -> Result<PlaybackRoute, CatalogError> {
+        if self.has_primary() {
+            let primary = timeout(Duration::from_secs(8), self.search_primary("soundcloud", None, 1)).await;
+            if matches!(primary, Ok(Ok(_))) {
+                return Ok(self.primary_route());
+            }
+        }
+        self.public.check_connection().await?;
+        Ok(PlaybackRoute::Public)
     }
 
     /// Reads optional runtime configuration. No secret value is returned or logged.
@@ -397,6 +535,7 @@ impl SoundCloudCatalog {
             client_id,
             client_secret,
             proxy,
+            public: Arc::new(PublicSoundCloud::new()),
             token: Arc::new(Mutex::new(None)),
             clients: Arc::new(Mutex::new(Vec::new())),
             playback: Arc::new(StdMutex::new(PlaybackCache::default())),
@@ -406,6 +545,60 @@ impl SoundCloudCatalog {
     }
 
     pub async fn search(
+        &self,
+        query: &str,
+        next_href: Option<&str>,
+        limit: u32,
+    ) -> Result<CatalogPage, CatalogError> {
+        if next_href.is_some_and(|cursor| Url::parse(cursor).ok().and_then(|url| url.host_str().map(str::to_owned)).as_deref() == Some("api-v2.soundcloud.com")) {
+            return self.public.search(query, next_href, limit).await;
+        }
+        if self.has_primary() {
+            match self.search_primary(query, next_href, limit).await {
+                Ok(page) => return Ok(page),
+                Err(error) if public_fallback_allowed(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.public.search(query, next_href, limit).await
+    }
+
+    pub async fn search_artists(
+        &self,
+        query: &str,
+        next_href: Option<&str>,
+        limit: u32,
+    ) -> Result<SoundCloudArtistPage, CatalogError> {
+        self.public.search_artists(query, next_href, limit).await
+    }
+
+    pub async fn artist(&self, artist_id: &str) -> Result<SoundCloudArtist, CatalogError> {
+        self.public.artist(artist_id).await
+    }
+
+    pub async fn artist_tracks(
+        &self,
+        artist_id: &str,
+        next_href: Option<&str>,
+        limit: u32,
+    ) -> Result<CatalogPage, CatalogError> {
+        self.public.artist_tracks(artist_id, next_href, limit).await
+    }
+
+    pub async fn artist_releases(
+        &self,
+        artist_id: &str,
+        next_href: Option<&str>,
+        limit: u32,
+    ) -> Result<SoundCloudReleasePage, CatalogError> {
+        self.public.artist_releases(artist_id, next_href, limit).await
+    }
+
+    pub async fn release(&self, release_id: &str) -> Result<SoundCloudRelease, CatalogError> {
+        self.public.release(release_id).await
+    }
+
+    async fn search_primary(
         &self,
         query: &str,
         next_href: Option<&str>,
@@ -437,6 +630,17 @@ impl SoundCloudCatalog {
 
     pub async fn resolve(&self, permalink: &str) -> Result<Candidate, CatalogError> {
         let permalink = validate_permalink(permalink)?;
+        if self.has_primary() {
+            match self.resolve_primary(&permalink).await {
+                Ok(candidate) => return Ok(candidate),
+                Err(error) if public_fallback_allowed(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.public.resolve(&permalink).await
+    }
+
+    async fn resolve_primary(&self, permalink: &str) -> Result<Candidate, CatalogError> {
         let mut url = api_url("/resolve")?;
         url.query_pairs_mut().append_pair("url", &permalink);
         let value = self.api_json(url).await?;
@@ -445,7 +649,22 @@ impl SoundCloudCatalog {
 
     pub async fn streams(&self, track_urn: &str, generation: u64) -> Result<StreamGrant, CatalogError> {
         let urn = normalize_track_id(track_urn)?;
-        self.cached_streams(urn.clone(), generation, || self.streams_uncached(&urn, generation)).await
+        self.cached_streams(urn.clone(), generation, || async {
+            if self.has_primary() {
+                match self.streams_uncached(&urn, generation).await {
+                    Ok(grant) => return Ok(grant),
+                    Err(error) if public_fallback_allowed(&error) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            let public = self.public.streams(&urn).await?;
+            Ok(StreamGrant {
+                track: public.track,
+                sources: public.sources,
+                cache_scope: PlaybackCacheScope { generation, expires_at: public.expires_at },
+                route: PlaybackRoute::Public,
+            })
+        }).await
     }
 
     async fn cached_streams<F, Fut>(&self, urn: String, generation: u64, fetch: F) -> Result<StreamGrant, CatalogError>
@@ -479,19 +698,20 @@ impl SoundCloudCatalog {
         // Start the deadline before the network request, never after a slow
         // response, so cached grants cannot outlive their upstream capability.
         let started = Instant::now();
-        let track = self.track(&urn).await?;
+        let track = self.track_primary(&urn).await?;
         if !track.streamable {
             return Err(CatalogError::Unavailable);
         }
         let url = api_url_segments(&["tracks", &urn, "streams"])?;
         let value = self.api_json(url).await?;
-        let sources = parse_streams_with(&value, |url| self.validate_source(url))?;
+        let route = self.primary_route();
+        let sources = parse_streams_with(&value, |url| self.validate_source_for(route, url))?;
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok()
             .and_then(|duration| u64::try_from(duration.as_millis()).ok()).unwrap_or(u64::MAX);
         let expires_at = grant_cache_deadline(self.is_managed(), started,
             value.get("expires_at").and_then(Value::as_u64),
             value.get("expires_in_ms").and_then(Value::as_u64), now_ms, Instant::now());
-        Ok(StreamGrant { track, sources, cache_scope: PlaybackCacheScope { generation, expires_at } })
+        Ok(StreamGrant { track, sources, cache_scope: PlaybackCacheScope { generation, expires_at }, route })
     }
 
     /// Fetches one manifest/segment through this provider's optional proxy.
@@ -502,19 +722,24 @@ impl SoundCloudCatalog {
         media_url: &str,
         range: Option<&str>,
         scope: PlaybackCacheScope,
+        route: PlaybackRoute,
     ) -> Result<MediaResource, CatalogError> {
-        let key = MediaCacheKey { url: self.validate_source(media_url)?, range: range.map(str::to_owned) };
+        let key = MediaCacheKey { url: self.validate_source_for(route, media_url)?, range: range.map(str::to_owned) };
         if let Some(range) = range { validate_range(range)?; }
         self.cached_media(key, scope, || async {
-            if let Some(gateway) = &self.gateway {
-            let resource = gateway.media(media_url, range).await.map_err(gateway_error)?;
-            return Ok(MediaResource { status: resource.status, bytes: resource.bytes, content_type: resource.content_type,
-                content_range: resource.content_range, final_url: resource.final_url });
+            match route {
+                PlaybackRoute::Managed => {
+                    let gateway = self.gateway.as_ref().ok_or(CatalogError::InvalidRequest)?;
+                    let resource = gateway.media(media_url, range).await.map_err(gateway_error)?;
+                    Ok(MediaResource { status: resource.status, bytes: resource.bytes, content_type: resource.content_type,
+                        content_range: resource.content_range, final_url: resource.final_url })
+                }
+                PlaybackRoute::Direct => timeout(
+                    Duration::from_secs(45),
+                    self.fetch_media_inner(media_url, range),
+                ).await.map_err(|_| CatalogError::Network)?,
+                PlaybackRoute::Public => self.public.fetch_media(media_url, range).await,
             }
-            timeout(
-            Duration::from_secs(45),
-            self.fetch_media_inner(media_url, range),
-            ).await.map_err(|_| CatalogError::Network)?
         }).await
     }
 
@@ -667,6 +892,18 @@ impl SoundCloudCatalog {
 
     pub async fn track(&self, id: &str) -> Result<Candidate, CatalogError> {
         let urn = normalize_track_id(id)?;
+        if self.has_primary() {
+            match self.track_primary(&urn).await {
+                Ok(track) => return Ok(track),
+                Err(error) if public_fallback_allowed(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.public.track(&urn).await
+    }
+
+    async fn track_primary(&self, id: &str) -> Result<Candidate, CatalogError> {
+        let urn = normalize_track_id(id)?;
         let url = api_url_segments(&["tracks", &urn])?;
         let value = self.api_json(url).await?;
         let track = parse_candidate(&value)?;
@@ -787,7 +1024,7 @@ impl SoundCloudCatalog {
         }
     }
 
-    async fn client_for(&self, url: &Url) -> Result<Client, CatalogError> {
+    pub(crate) async fn client_for(&self, url: &Url) -> Result<Client, CatalogError> {
         let host = url.host_str().ok_or(CatalogError::InvalidRequest)?;
         if !safe_https(url)
             || !(host == TOKEN_HOST
@@ -946,8 +1183,10 @@ fn parse_candidate(value: &Value) -> Result<Candidate, CatalogError> {
         200,
     );
     let duration = value
-        .get("duration")
+        .get("full_duration")
         .and_then(Value::as_f64)
+        .filter(|duration| *duration > 0.)
+        .or_else(|| value.get("duration").and_then(Value::as_f64))
         .ok_or(CatalogError::InvalidResponse)?
         / 1000.;
     if !duration.is_finite() || !(0. ..=MAX_DURATION).contains(&duration) {
@@ -967,6 +1206,11 @@ fn parse_candidate(value: &Value) -> Result<Candidate, CatalogError> {
                 .pointer("/publisher_metadata/isrc_code")
                 .and_then(Value::as_str)
         })
+        .or_else(|| {
+            value
+                .pointer("/publisher_metadata/isrc")
+                .and_then(Value::as_str)
+        })
         .and_then(normalize_isrc);
     let explicit = value.get("explicit").and_then(Value::as_bool).or_else(|| {
         value
@@ -983,6 +1227,7 @@ fn parse_candidate(value: &Value) -> Result<Candidate, CatalogError> {
         .and_then(Value::as_str)
         .map(validate_artwork)
         .transpose()?;
+    let uploader = parse_uploader(value, validate_artwork, validate_permalink);
     let streamable =
         access == "playable" && value.get("streamable").and_then(Value::as_bool) != Some(false);
     Ok(Candidate {
@@ -998,6 +1243,49 @@ fn parse_candidate(value: &Value) -> Result<Candidate, CatalogError> {
         streamable,
         permalink_url,
         artwork_url,
+        uploader,
+    })
+}
+
+pub(crate) fn parse_uploader(
+    value: &Value,
+    artwork: impl Fn(&str) -> Result<String, CatalogError>,
+    permalink: impl Fn(&str) -> Result<String, CatalogError>,
+) -> Option<SoundCloudUploader> {
+    let user = value.get("user")?;
+    let id = user.get("id").and_then(Value::as_u64).filter(|id| *id > 0)?.to_string();
+    let username = clean_text(user.get("username").and_then(Value::as_str)?, 200);
+    if username.is_empty() {
+        return None;
+    }
+    let avatar_url = user
+        .get("avatar_url")
+        .and_then(Value::as_str)
+        .and_then(|value| artwork(value).ok());
+    let permalink_url = user
+        .get("permalink_url")
+        .and_then(Value::as_str)
+        .and_then(|value| permalink(value).ok());
+    let full_name = user
+        .get("full_name")
+        .and_then(Value::as_str)
+        .map(|value| clean_text(value, 200))
+        .filter(|value| !value.is_empty());
+    let description = user
+        .get("description")
+        .and_then(Value::as_str)
+        .map(|value| clean_text(value, 2000))
+        .filter(|value| !value.is_empty());
+    Some(SoundCloudUploader {
+        id,
+        username,
+        permalink_url,
+        avatar_url,
+        full_name,
+        followers: user.get("followers_count").and_then(Value::as_u64),
+        track_count: user.get("track_count").and_then(Value::as_u64),
+        description,
+        verified: user.get("verified").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -1450,7 +1738,7 @@ mod tests {
 
     fn cache_grant(id: usize, scope: PlaybackCacheScope) -> StreamGrant {
         let track = parse_candidate(&json!({"kind":"track","id":id,"title":"Song","duration":60000,"access":"playable"})).unwrap();
-        StreamGrant { track, sources: vec![], cache_scope: scope }
+        StreamGrant { track, sources: vec![], cache_scope: scope, route: PlaybackRoute::Managed }
     }
 
     fn cache_runtime() -> tokio::runtime::Runtime {

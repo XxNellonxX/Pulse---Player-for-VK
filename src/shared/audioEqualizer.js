@@ -5,6 +5,7 @@
   const frequencies = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   const normalize = input => ({
     enabled: input?.enabled === true,
+    visualizer: input?.visualizer === true,
     bands: frequencies.map((_value, index) => typeof input?.bands?.[index] === 'number' && Number.isFinite(input.bands[index]) ? Math.max(-12, Math.min(12, input.bands[index])) : 0),
     preamp: typeof input?.preamp === 'number' && Number.isFinite(input.preamp) ? Math.max(-12, Math.min(0, input.preamp)) : 0,
   });
@@ -13,7 +14,8 @@
     let destroyed = false;
     let settings = normalize(null);
     let preparedContext = null;
-    let preparing = null;
+    let spectrumRaw = null;
+    let spectrumOutput = null;
     const newContext = () => {
       const Constructor = options.AudioContext || scope.AudioContext || scope.webkitAudioContext;
       if (!Constructor) throw new Error('Эквалайзер недоступен: Web Audio не поддерживается.');
@@ -34,10 +36,16 @@
         const gain = context.createGain();
         const limiter = context.createDynamicsCompressor();
         limiter.threshold.value = -2; limiter.knee.value = 3; limiter.ratio.value = 20; limiter.attack.value = .002; limiter.release.value = .08;
+        const analyser = context.createAnalyser();
+        // 2048 samples resolve the bass region instead of collapsing the first
+        // octave into a couple of bins. The faster smoothing keeps transients
+        // visible while the visualizer applies its own frame-rate independent
+        // attack/release envelopes.
+        analyser.fftSize = 2048; analyser.smoothingTimeConstant = .55;
         for (let index = 1; index < filters.length; index++) filters[index - 1].connect(filters[index]);
-        filters.at(-1).connect(gain); gain.connect(limiter); limiter.connect(context.destination);
+        filters.at(-1).connect(gain); gain.connect(limiter); limiter.connect(analyser); analyser.connect(context.destination);
         source = context.createMediaElementSource(media); source.connect(filters[0]);
-        graph = { context, source, filters, gain, limiter };
+        graph = { context, source, filters, gain, limiter, analyser };
       } catch (error) {
         try { source?.disconnect(); } catch { /* teardown */ }
         try { void context.close().catch(() => {}); } catch { /* teardown */ }
@@ -52,7 +60,7 @@
     function apply(input) {
       if (destroyed) return;
       settings = normalize(input);
-      if (!settings.enabled && !graph) return;
+      if (!settings.enabled && !settings.visualizer && !graph) return;
       const initial = !graph;
       if (!graph) build();
       const { context, filters, gain, limiter } = graph;
@@ -96,24 +104,52 @@
       apply,
       async prepare() {
         if (destroyed || graph) return;
-        if (!preparing) {
-          preparedContext = newContext();
-          const context = preparedContext;
-          preparing = (async () => {
-            // Resume before capturing the media element output. Browsers may
-            // reject autoplay on AudioContext even while native Audio works.
-            if (context.state === 'suspended') await context.resume();
-            if (destroyed || context.state !== 'running') throw new Error('Эквалайзер не запустился.');
-          })();
-        }
-        await preparing;
+        if (!preparedContext) preparedContext = newContext();
+        const context = preparedContext;
+        // A context prepared before the first click can stay suspended under
+        // autoplay policy. Retry resume on every prepare call (including the
+        // click-driven playback attempt) instead of caching a blocked promise.
+        if (context.state === 'suspended') await context.resume();
+        if (destroyed || context.state !== 'running') throw new Error('Эквалайзер не запустился.');
       },
       async resume() {
         if (destroyed || !graph) return;
         if (graph.context.state === 'suspended') await graph.context.resume();
         if (!destroyed && graph.context.state !== 'running') throw new Error('Эквалайзер не запустился. Повторите воспроизведение.');
       },
+      spectrum(count = 24) {
+        if (destroyed || !graph || !settings.visualizer) return null;
+        try {
+          if (graph.context.state !== 'running') return null;
+          const size = Math.max(8, Math.min(48, Math.floor(count || 0)));
+          const binCount = graph.analyser.frequencyBinCount;
+          if (!spectrumRaw || spectrumRaw.length !== binCount) spectrumRaw = new Float32Array(binCount);
+          if (!spectrumOutput || spectrumOutput.length < 48) spectrumOutput = new Float32Array(48);
+          const values = spectrumRaw, output = spectrumOutput;
+          graph.analyser.getFloatFrequencyData(values);
+          let audible = false;
+          for (let cursor = 0; cursor < values.length; cursor++) if (Number.isFinite(values[cursor]) && values[cursor] > -108) { audible = true; break; }
+          const sampleRate = graph.context.sampleRate || 48000;
+          const nyquist = sampleRate / 2;
+          for (let index = 0; index < size; index++) {
+            if (!audible) { output[index] = 0; continue; }
+            const low = 38 * Math.pow(15000 / 38, index / size);
+            const high = 38 * Math.pow(15000 / 38, (index + 1) / size);
+            const from = Math.max(1, Math.floor(low / nyquist * values.length));
+            const to = Math.max(from + 1, Math.min(values.length, Math.ceil(high / nyquist * values.length)));
+            let peak = -Infinity;
+            for (let cursor = from; cursor < to; cursor++) if (Number.isFinite(values[cursor])) peak = Math.max(peak, values[cursor]);
+            // 24 dB of headroom keeps loud tracks from pinning every band at
+            // one, while a gentle high-frequency tilt preserves air and hi-hats.
+            const normalized = peak === -Infinity ? 0 : Math.max(0, Math.min(1, (peak + 88) / 70));
+            const value = Math.min(1, normalized * (1 + index / Math.max(1, size - 1) * .16));
+            output[index] = Number.isFinite(value) ? Math.round(value * 1000) / 1000 : 0;
+          }
+          return Array.from(output.subarray(0, size));
+        } catch { return null; }
+      },
       get active() { return !destroyed && Boolean(graph) && settings.enabled; },
+      get visualizing() { return !destroyed && Boolean(graph) && settings.visualizer; },
       get connected() { return !destroyed && Boolean(graph); },
       destroy() {
         if (destroyed) return;

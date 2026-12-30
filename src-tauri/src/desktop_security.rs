@@ -23,16 +23,33 @@ fn trusted_player_url(url: &Url, dev_url: Option<&Url>) -> bool {
 
 pub(crate) fn allow_invoke<R: tauri::Runtime>(invoke: &tauri::ipc::Invoke<R>) -> bool {
     let webview = invoke.message.webview_ref();
+    // Tauri already resolves the IPC origin from the invoke URL before running
+    // this handler and rejects remote origins that have no remote capability.
+    // Reading the URL back from the native webview blocks on the event loop.
+    // On Android that loop may be creating another window while this handler
+    // holds Wry's IPC mutex, which deadlocks window creation and every IPC call.
+    // Restrict by the stable main-window labels here; the URL check remains on
+    // desktop where reading it is safe from the invoke handler.
+    #[cfg(target_os = "android")]
+    return trusted_labels(webview.label(), webview.window().label());
+
+    #[cfg(not(target_os = "android"))]
+    {
     let dev_url = if tauri::is_dev() {
         webview.app_handle().config().build.dev_url.as_ref()
     } else {
         None
     };
     webview.url().is_ok_and(|url| trusted_context(webview.label(), webview.window().label(), &url, dev_url))
+    }
+}
+
+fn trusted_labels(webview: &str, window: &str) -> bool {
+    webview == "main" && window == "main"
 }
 
 fn trusted_context(webview: &str, window: &str, url: &Url, dev_url: Option<&Url>) -> bool {
-    webview == "main" && window == "main" && trusted_player_url(url, dev_url)
+    trusted_labels(webview, window) && trusted_player_url(url, dev_url)
 }
 
 #[cfg(test)]
@@ -70,6 +87,10 @@ mod tests {
             assert!(!trusted_context(label, "main", &url, None));
             assert!(!trusted_context("main", label, &url, None));
             assert!(!trusted_context(label, label, &url, None));
+        }
+        for label in ["main", "vk-music", "yandex-import", ""] {
+            assert_eq!(trusted_labels("main", label), label == "main");
+            assert_eq!(trusted_labels(label, "main"), label == "main");
         }
     }
 }

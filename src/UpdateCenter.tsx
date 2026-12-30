@@ -58,7 +58,7 @@ export function UpdateCenter({ onBeforeInstall }: Props) {
       {checking && <p className="update-state"><LoaderCircle className="spin" size={15} /> Проверяем последнюю версию…</p>}
       {!checking && error && <div className="update-error" role="alert">{error}</div>}
       {!checking && !error && !release && <p className="update-state">Проверка доступна в приложении Pulse.</p>}
-      {!checking && !error && release && !available && <p className="update-state"><Check size={15} />{release.latestVersion ? `Установлена последняя версия · ${release.currentVersion}` : `Версия ${release.currentVersion} · новых релизов пока нет`}</p>}
+      {!checking && !error && release && !available && <p className="update-state"><Check size={15} />{release.latestVersion ? `Установлена последняя версия ${release.currentVersion}` : `Версия ${release.currentVersion}. Новых релизов пока нет.`}</p>}
       {!checking && !error && available && <>
         <p className="update-version">v{release.currentVersion} <span>→</span> <strong>v{release.latestVersion}</strong></p>
         {release.notes && <div className="update-notes">{release.notes}</div>}

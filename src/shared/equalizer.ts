@@ -20,7 +20,7 @@ export const EQ_PRESETS: readonly EqualizerPreset[] = [
 export const DEFAULT_EQUALIZER: EqualizerSettings = { enabled: false, preset: 'flat', bands: [...flat], preamp: 0 }
 const presetIds = new Set<EqualizerPresetId>(['custom', ...EQ_PRESETS.map(item => item.id)])
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
-const clampBand = (value: number) => Math.max(-12, Math.min(12, Math.round(value * 10) / 10))
+const clampBand = (value: number) => Math.max(-12, Math.min(12, Math.round(value * 2) / 2))
 
 export function presetById(id: EqualizerPresetId) { return EQ_PRESETS.find(item => item.id === id) || EQ_PRESETS[0] }
 

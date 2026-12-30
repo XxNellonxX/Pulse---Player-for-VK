@@ -19,23 +19,31 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 mod audio_session;
+mod bypass;
 mod desktop_security;
+mod credential_store;
 mod track_language;
 mod track_language_classifier;
 mod autostart;
 mod service_imports;
 mod yandex_account_import;
+mod yandex_player;
 mod gateway_client;
 mod catalog_watch;
 mod equalizer;
+mod focus_window;
+mod file_picker;
 mod local_audio;
 mod media_prepare;
 mod owned_uploads;
 mod source_page;
 mod updates;
 mod soundcloud;
+mod soundcloud_artist;
 mod soundcloud_catalog;
+mod soundcloud_public;
 mod soundcloud_player;
+mod soundcloud_owner;
 mod musicbrainz_catalog;
 mod vk_auth;
 mod vk_sync;
@@ -44,7 +52,14 @@ mod vk_playlist_actions;
 mod vk_artist;
 mod vk_upload;
 mod vk_web;
+mod window_present;
 mod youtube;
+
+/// Android WebViews are served the mobile sites of VK and Yandex Music, while
+/// the embedded collectors read the desktop web players. Both sign-in windows
+/// ask for the desktop page explicitly.
+#[cfg(target_os = "android")]
+pub(crate) const DESKTOP_WEB_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 use std::sync::Arc;
 use vk_auth::VkAuthManager;
 
@@ -73,11 +88,26 @@ pub struct Track {
     pub explicit: Option<bool>,
     #[serde(rename = "artistCard", skip_serializing_if = "Option::is_none")]
     pub artist_card: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soundcloud: Option<SoundCloudTrackRef>,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct ArtistRef {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SoundCloudTrackRef {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permalink_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uploader: Option<soundcloud_catalog::SoundCloudUploader>,
+    pub streamable: bool,
+    pub search_result: bool,
+    pub in_library: bool,
 }
 pub(crate) fn clean_artist_refs(refs: &mut Vec<ArtistRef>) {
     let mut ids = HashSet::new();
@@ -164,10 +194,16 @@ pub struct Settings {
     #[serde(rename = "autoSkip")]
     pub auto_skip: bool,
     pub equalizer: equalizer::EqualizerSettings,
+    #[serde(rename = "visualizerEnabled")]
+    pub visualizer_enabled: bool,
+    #[serde(rename = "ambientEffects", default = "ambient_enabled")]
+    pub ambient_effects: bool,
     #[serde(rename = "preferSoundCloud")]
     pub prefer_soundcloud: bool,
     #[serde(rename = "preferExplicit")]
     pub prefer_explicit: bool,
+    #[serde(rename = "networkBypass")]
+    pub network_bypass: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -196,6 +232,7 @@ impl Default for Settings {
         defaults().settings
     }
 }
+fn ambient_enabled() -> bool { true }
 #[derive(Serialize)]
 pub struct Capability {
     pub id: String,
@@ -220,7 +257,7 @@ pub struct AppState {
     import_busy: Arc<AtomicBool>,
     pub state: Mutex<PersistedState>,
     pub media: Mutex<HashMap<String, PathBuf>>,
-    storage_lock: Mutex<()>,
+    pub(crate) storage_lock: Mutex<()>,
     recovered: AtomicBool,
     quitting: AtomicBool,
     pub auth: Mutex<Option<Arc<VkAuthManager>>>,
@@ -268,8 +305,11 @@ fn defaults() -> PersistedState {
             autoplay: false,
             auto_skip: true,
             equalizer: equalizer::EqualizerSettings::default(),
+            visualizer_enabled: false,
+            ambient_effects: true,
             prefer_soundcloud: true,
-            prefer_explicit: true,
+            prefer_explicit: false,
+            network_bypass: false,
         },
     }
 }
@@ -285,6 +325,28 @@ fn data_dir(app: &AppHandle) -> PathBuf {
 }
 fn state_file(app: &AppHandle) -> PathBuf {
     data_dir(app).join("library.json")
+}
+// Kept alongside, but outside, the library snapshot. A dial gesture must not
+// rewrite the catalog or race its native merge/save queue.
+fn dial_file(app: &AppHandle) -> PathBuf { data_dir(app).join("pulse-dial.json") }
+#[tauri::command]
+fn get_dial(app: AppHandle) -> Option<serde_json::Value> {
+    let file = dial_file(&app);
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).ok()?).ok()?;
+    let object = value.as_object_mut()?;
+    if !["energy", "dark", "novelty"].iter().all(|key| object.get(*key).and_then(|v| v.as_f64()).is_some_and(|v| (0.0..=1.0).contains(&v))) { return None; }
+    Some(value)
+}
+#[tauri::command]
+async fn save_dial(app: AppHandle, dial: serde_json::Value) -> Result<(), String> {
+    let values = ["energy", "dark", "novelty"].map(|key| dial.get(key).and_then(|v| v.as_f64()));
+    if values.iter().any(|v| !v.is_some_and(|v| (0.0..=1.0).contains(&v))) { return Err("Недопустимые настройки настроения".into()); }
+    let normalized = serde_json::json!({ "energy": values[0], "dark": values[1], "novelty": values[2] });
+    tauri::async_runtime::spawn_blocking(move || {
+        let shared = app.state::<AppState>();
+        let _lock = shared.storage_lock.lock().unwrap();
+        write_json(&dial_file(&app), &normalized, true)
+    }).await.map_err(|e| e.to_string())?
 }
 fn write_json<T: Serialize>(path: &Path, value: &T, backup: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
@@ -314,6 +376,21 @@ fn sanitized(mut state: PersistedState, media: &HashMap<String, PathBuf>) -> Per
     state
         .tracks
         .retain(|t| !t.id.is_empty() && seen.insert(t.id.clone()));
+    state.tracks.retain(|track| {
+        track.source != "soundcloud"
+            || track.soundcloud.as_ref().is_some_and(|source| {
+                !source.id.is_empty()
+                    && source.id.len() <= 20
+                    && !source.id.starts_with('0')
+                    && source.id.bytes().all(|byte| byte.is_ascii_digit())
+                    && track.id == format!("sc-{}", source.id)
+                    && source
+                        .permalink_url
+                        .as_deref()
+                        .is_none_or(soundcloud_public_url)
+                    && source.uploader.as_ref().is_none_or(soundcloud_uploader_valid)
+            })
+    });
     for track in &mut state.tracks {
         track.title = track.title.chars().take(500).collect();
         track.artist = track.artist.chars().take(500).collect();
@@ -321,7 +398,17 @@ fn sanitized(mut state: PersistedState, media: &HashMap<String, PathBuf>) -> Per
         track.duration = track.duration.clamp(0., 864000.);
         clean_artist_refs(&mut track.artist_refs);
         clean_track_evidence(track);
-        if track.source != "vk" {
+        if track.source == "soundcloud" {
+            let source = track.soundcloud.as_mut().expect("validated above");
+            source.permalink_url = source.permalink_url.take().filter(|value| soundcloud_public_url(value));
+            if let Some(uploader) = source.uploader.as_mut() {
+                uploader.permalink_url = uploader.permalink_url.take().filter(|value| soundcloud_public_url(value));
+                uploader.avatar_url = uploader.avatar_url.take().filter(|value| soundcloud_image_url(value));
+            }
+            track.remote = None;
+            track.url = source.permalink_url.clone().unwrap_or_default();
+            track.available = source.streamable;
+        } else if track.source != "vk" {
             track.source = "local".into();
             track.remote = None;
             track.url = media
@@ -364,6 +451,9 @@ fn sanitized(mut state: PersistedState, media: &HashMap<String, PathBuf>) -> Per
     state.position = state.position.clamp(0., 864000.);
     state.settings.volume = state.settings.volume.clamp(0., 1.);
     state.settings.equalizer.sanitize();
+    // Compatibility field only: the removed edition mode must stay disabled
+    // when loading profiles created by the experimental uncensored builds.
+    state.settings.prefer_explicit = false;
     state.settings.text_scale = state.settings.text_scale.clamp(0.85, 1.3);
     if !["dark", "light", "system", "high-contrast"].contains(&state.settings.theme.as_str()) {
         state.settings.theme = "dark".into();
@@ -470,6 +560,37 @@ fn sanitized(mut state: PersistedState, media: &HashMap<String, PathBuf>) -> Per
     state
 }
 
+fn soundcloud_public_url(value: &str) -> bool {
+    url::Url::parse(value).ok().is_some_and(|url| {
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port_or_known_default() == Some(443)
+            && matches!(url.host_str(), Some("soundcloud.com" | "www.soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com"))
+    })
+}
+
+fn soundcloud_image_url(value: &str) -> bool {
+    url::Url::parse(value).ok().is_some_and(|url| {
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port_or_known_default() == Some(443)
+            && url.host_str().is_some_and(|host| host.ends_with(".sndcdn.com"))
+    })
+}
+
+pub(crate) fn soundcloud_uploader_valid(uploader: &soundcloud_catalog::SoundCloudUploader) -> bool {
+    !uploader.id.is_empty()
+        && uploader.id.len() <= 20
+        && !uploader.id.starts_with('0')
+        && uploader.id.bytes().all(|byte| byte.is_ascii_digit())
+        && !uploader.username.trim().is_empty()
+        && uploader.username.chars().count() <= 200
+        && uploader.permalink_url.as_deref().is_none_or(soundcloud_public_url)
+        && uploader.avatar_url.as_deref().is_none_or(soundcloud_image_url)
+}
+
 fn merge_renderer_state(current: &PersistedState, mut incoming: PersistedState) -> PersistedState {
     // Native import/remove/sync/search commands own the registry. A UI save
     // only changes preferences, references and local playlists, so stale
@@ -536,7 +657,7 @@ fn legacy_profile(app: &AppHandle) -> Option<PathBuf> {
     let backup = old.with_extension("json.bak");
     read_envelope(&backup).map(|_| backup)
 }
-fn save_locked(app: &AppHandle, shared: &AppState) -> Result<(), String> {
+pub(crate) fn save_locked(app: &AppHandle, shared: &AppState) -> Result<(), String> {
     let state = shared.state.lock().unwrap().clone();
     let media = shared
         .media
@@ -690,6 +811,7 @@ fn inspect(path: &Path) -> Result<Track, String> {
         added_at: now(),
         available: true,
         remote: None,
+        soundcloud: None,
         artist_refs: Vec::new(),
         version: None, isrc: None, explicit: None, artist_card: None,
     })
@@ -766,15 +888,7 @@ async fn upload_files_to_vk(app: AppHandle) -> Result<serde_json::Value, String>
             serde_json::from_str(&std::env::var("VK_PLAYER_QA_FILES").unwrap_or_default())
                 .map_err(|_| "Некорректный список тестовых файлов.")?
         } else {
-            rfd::AsyncFileDialog::new()
-                .set_title("Загрузить аудио в VK")
-                .add_filter("Аудио", &["mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "aiff", "aif", "webm"])
-                .pick_files()
-                .await
-                .unwrap_or_default()
-                .iter()
-                .map(|file| file.path().to_path_buf())
-                .collect()
+            file_picker::pick_audio_files(&app, "Загрузить аудио в VK").await
         };
     if paths.is_empty() {
         return Ok(serde_json::json!({"items":[],"cancelled":true,"accountId":guard.account_id}));
@@ -841,9 +955,7 @@ async fn attach_vk_source(app: AppHandle, id: String) -> Result<serde_json::Valu
         if paths.len() > 1 { return Err("Выберите один исходный аудиофайл.".into()); }
         paths.into_iter().next()
     } else {
-        rfd::AsyncFileDialog::new().set_title("Подключить исходный файл к выбранному треку VK")
-            .add_filter("Аудио", &["mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "aiff", "aif", "webm"])
-            .pick_file().await.map(|file| file.path().to_path_buf())
+        file_picker::pick_audio_file(&app, "Подключить исходный файл к выбранному треку VK").await
     };
     let Some(selected) = selected else { return Ok(serde_json::json!({"attached":false})); };
     if !vk_web::check_upload_guard(&app, &expected) {
@@ -991,21 +1103,7 @@ async fn import_files(app: AppHandle) -> Result<Vec<Track>, String> {
         )
         .map_err(|e| e.to_string())?
     } else {
-        rfd::AsyncFileDialog::new()
-            .set_title("Добавить аудиофайлы")
-            .add_filter(
-                "Аудио",
-                &[
-                    "mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "weba", "webm", "aiff",
-                    "aif",
-                ],
-            )
-            .pick_files()
-            .await
-            .unwrap_or_default()
-            .iter()
-            .map(|f| f.path().to_path_buf())
-            .collect()
+        file_picker::pick_audio_files(&app, "Добавить аудиофайлы").await
     };
     // Validate the bytes and decode the whole track before it enters the
     // library. A container may retain a false header duration after truncation;
@@ -1118,8 +1216,12 @@ async fn remove_track(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     let parsed = url::Url::parse(&url).map_err(|_| "Некорректный URL")?;
-    if !allowed_vk(&parsed) && !updates::release_link(&url, true) && !updates::release_link(&url, false) {
-        return Err("Разрешены только ссылки VK и официальных релизов Pulse.".into());
+    if !allowed_vk(&parsed)
+        && !allowed_soundcloud(&parsed)
+        && !updates::release_link(&url, true)
+        && !updates::release_link(&url, false)
+    {
+        return Err("Разрешены только ссылки VK, SoundCloud и официальных релизов Pulse.".into());
     }
     app.opener()
         .open_url(url, None::<String>)
@@ -1135,6 +1237,23 @@ fn allowed_vk(url: &url::Url) -> bool {
                 .iter()
                 .any(|root| host == *root || host.ends_with(&format!(".{root}")))
         })
+}
+
+fn allowed_soundcloud(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port_or_known_default() == Some(443)
+        && matches!(
+            url.host_str(),
+            Some(
+                "soundcloud.com"
+                    | "www.soundcloud.com"
+                    | "m.soundcloud.com"
+                    | "on.soundcloud.com"
+                    | "developers.soundcloud.com"
+            )
+        )
 }
 #[tauri::command]
 async fn open_vk_music(app: AppHandle) -> Result<(), String> {
@@ -1282,6 +1401,7 @@ fn map_vk_audio(item: &serde_json::Value) -> Option<Track> {
                 .map(str::to_owned),
             in_library: false,
         }),
+        soundcloud: None,
     };
     clean_track_evidence(&mut track);
     Some(track)
@@ -1531,9 +1651,29 @@ pub(crate) fn merge_web_search_results(state: &mut PersistedState, tracks: &mut 
                     // disappears while the search results are still displayed.
                     if !remote.in_library { remote.search_result = true; }
                 }
+                if let (Some(source), Some(existing_source)) = (
+                    track.soundcloud.as_mut(),
+                    existing.soundcloud.as_ref(),
+                ) {
+                    // Saving a SoundCloud result is owned by native code. A
+                    // stale search response must never undo that decision.
+                    if existing_source.in_library {
+                        source.in_library = true;
+                        source.search_result = false;
+                    } else if source.search_result {
+                        source.in_library = false;
+                    }
+                }
             }
         }
     }
+    let transient = |track: &Track| {
+        track.remote.as_ref().is_some_and(|remote| remote.search_result)
+            || track
+                .soundcloud
+                .as_ref()
+                .is_some_and(|source| source.search_result)
+    };
     let pinned: HashSet<_> = state.queue.iter().chain(state.history.iter())
         .chain(state.current_track_id.iter())
         .chain(state.playlists.iter().filter(|p| p.remote.is_none()).flat_map(|p| p.track_ids.iter()))
@@ -1543,12 +1683,12 @@ pub(crate) fn merge_web_search_results(state: &mut PersistedState, tracks: &mut 
     // completes. Retain a bounded recent metadata window so those rows do not
     // disappear before renderer queue/playlist persistence catches up. Pinned
     // rows are outside this window and retain their existing lifetime.
-    let recent_incoming = tracks.iter().filter(|track|track.remote.as_ref().is_some_and(|r|r.search_result) && !pinned.contains(&track.id)).map(|track|track.id.clone()).collect::<HashSet<_>>();
-    let mut required: HashSet<_> = state.tracks.iter().filter(|track|!track.remote.as_ref().is_some_and(|r|r.search_result) || pinned.contains(&track.id)).map(|track|track.id.clone()).collect();
+    let recent_incoming = tracks.iter().filter(|track| transient(track) && !pinned.contains(&track.id)).map(|track|track.id.clone()).collect::<HashSet<_>>();
+    let mut required: HashSet<_> = state.tracks.iter().filter(|track| !transient(track) || pinned.contains(&track.id)).map(|track|track.id.clone()).collect();
     required.extend(result_ids.iter().cloned());
     let recent_budget = 5_000usize.saturating_sub(recent_incoming.len()).min(100_000usize.saturating_sub(required.len()));
-    let recent: HashSet<_> = state.tracks.iter().rev().filter(|track|track.remote.as_ref().is_some_and(|r|r.search_result) && !pinned.contains(&track.id) && !result_ids.contains(&track.id)).take(recent_budget).map(|track|track.id.clone()).collect();
-    let retain = |track: &Track| !track.remote.as_ref().is_some_and(|r| r.search_result)
+    let recent: HashSet<_> = state.tracks.iter().rev().filter(|track| transient(track) && !pinned.contains(&track.id) && !result_ids.contains(&track.id)).take(recent_budget).map(|track|track.id.clone()).collect();
+    let retain = |track: &Track| !transient(track)
         || pinned.contains(&track.id) || result_ids.contains(&track.id) || recent.contains(&track.id);
     let mut ids: HashSet<_> = state.tracks.iter().filter(|track| retain(track)).map(|track| track.id.clone()).collect();
     let additions = tracks.iter().filter(|track| ids.insert(track.id.clone())).count();
@@ -1556,7 +1696,7 @@ pub(crate) fn merge_web_search_results(state: &mut PersistedState, tracks: &mut 
         return Err("Библиотека достигла предела 100 000 треков. Результаты поиска не добавлены.".into());
     }
     // Refresh only transient-query recency; never reorder the VK collection.
-    state.tracks.retain(|track| retain(track) && (!recent_incoming.contains(&track.id) || !track.remote.as_ref().is_some_and(|r|r.search_result)));
+    state.tracks.retain(|track| retain(track) && (!recent_incoming.contains(&track.id) || !transient(track)));
     let mut positions: HashMap<_, _> = state.tracks.iter().enumerate().map(|(index, track)| (track.id.clone(), index)).collect();
     for track in tracks {
         if let Some(index) = positions.get(&track.id) {
@@ -1664,6 +1804,7 @@ fn export_diagnostics(
     write_json(&path, &value, false)?;
     Ok(Some(path.to_string_lossy().into()))
 }
+#[cfg(not(target_os = "android"))]
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     use tauri::{
         menu::{Menu, MenuItem},
@@ -1730,6 +1871,9 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+fn setup_tray(_app: &AppHandle) -> tauri::Result<()> { Ok(()) }
+
 fn init_auth(shared: &AppState) {
     let config: serde_json::Value =
         serde_json::from_str(include_str!("../vk-config.json")).unwrap_or_default();
@@ -1765,54 +1909,92 @@ fn init_auth(shared: &AppState) {
     }
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+    #[cfg(windows)]
+    if bypass::is_bootstrap_mode() {
+        std::process::exit(bypass::bootstrap_main());
+    }
     let context = tauri::generate_context!();
     audio_session::prepare_process(&context.config().identifier);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("pulse-media", |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn(async move { responder.respond(soundcloud_player::serve(app, request).await); });
         })
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        let command = match shortcut.key {
-                            tauri_plugin_global_shortcut::Code::MediaPlayPause => "play-pause",
-                            tauri_plugin_global_shortcut::Code::MediaTrackNext => "next",
-                            tauri_plugin_global_shortcut::Code::MediaTrackPrevious => "previous",
-                            _ => return,
-                        };
-                        let _ = app.emit_to("main", "player:command", command);
-                    }
-                })
-                .build(),
-        )
         .manage(AppState::default())
         .manage(track_language::LanguageState::default())
         .manage(autostart::AutostartState::default())
-        .manage(soundcloud_player::SourceState::default())
+        .manage(soundcloud_player::SourceState::default());
+    #[cfg(not(target_os = "android"))]
+    let builder = {
+        use tauri_plugin_global_shortcut::ShortcutState;
+        builder
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }))
+            .plugin(
+                tauri_plugin_global_shortcut::Builder::new()
+                    .with_handler(|app, shortcut, event| {
+                        if event.state() == ShortcutState::Pressed {
+                            let command = match shortcut.key {
+                                tauri_plugin_global_shortcut::Code::MediaPlayPause => "play-pause",
+                                tauri_plugin_global_shortcut::Code::MediaTrackNext => "next",
+                                tauri_plugin_global_shortcut::Code::MediaTrackPrevious => "previous",
+                                _ => return,
+                            };
+                            let _ = app.emit_to("main", "player:command", command);
+                        }
+                    })
+                    .build(),
+            )
+    };
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_fs::init());
+    builder
         .setup(|app| {
+            service_imports::set_app_handle(app.handle().clone());
+            credential_store::initialize(app.handle());
             audio_session::start();
             init_auth(&app.state::<AppState>());
             load(app.handle(), &app.state::<AppState>());
             autostart::initialize(app.handle().clone());
             setup_tray(app.handle())?;
-            for key in ["MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious"] {
-                let _ = app.global_shortcut().register(key);
+            #[cfg(windows)]
+            {
+                let enabled = app.state::<AppState>().state.lock().unwrap().settings.network_bypass;
+                if enabled {
+                    let handle = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = bypass::bypass_start(handle.clone()).await {
+                            let _ = handle.emit_to("main", "app:notice", format!("Сетевой обход не включён: {error}"));
+                        }
+                    });
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                for key in ["MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious"] {
+                    let _ = app.global_shortcut().register(key);
+                }
             }
             Ok(())
         })
         .on_window_event(|window, event| {
+            // On Android the VK page lives in its own Activity. When that
+            // Activity is destroyed the page (and with it the VK session) is
+            // gone, so the account must not keep reporting a live connection.
+            #[cfg(target_os = "android")]
+            if window.label() == "vk-music" && matches!(event, tauri::WindowEvent::Destroyed) {
+                let shared = window.state::<AppState>();
+                vk_web::window_destroyed(window.app_handle(), &shared);
+            }
             if window.label() == "vk-music" && vk_web::is_active(&window.state::<AppState>()) {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -1845,13 +2027,19 @@ pub fn run() {
             let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
             autostart::get_autostart,
             autostart::set_autostart,
+            focus_window::set_focus_window_mode,
             service_imports::read_service_playlist,
             service_imports::service_import_status,
             service_imports::connect_service_import,
             service_imports::disconnect_service_import,
             service_imports::list_service_playlists,
             service_imports::cancel_service_import,
+            yandex_player::search_yandex_tracks,
+            yandex_player::resolve_yandex_track,
             get_state,
+            bypass::bypass_status,
+            bypass::bypass_start,
+            bypass::bypass_stop,
             track_language::analyze_track_language,
             track_language::get_track_lyrics,
             soundcloud_player::soundcloud_status,
@@ -1859,11 +2047,21 @@ pub fn run() {
             soundcloud_player::import_soundcloud_credentials,
             soundcloud_player::check_soundcloud_connection,
             soundcloud_player::search_soundcloud,
+            soundcloud_player::search_soundcloud_tracks,
+            soundcloud_player::save_soundcloud_track,
             soundcloud_player::resolve_soundcloud_candidate,
             soundcloud_player::bind_soundcloud,
             soundcloud_player::soundcloud_binding,
             soundcloud_player::resolve_soundcloud,
+            soundcloud_player::resolve_soundcloud_track,
             soundcloud_player::release_soundcloud,
+            soundcloud_owner::soundcloud_owner_status,
+            soundcloud_owner::connect_soundcloud_owner,
+            soundcloud_owner::cancel_soundcloud_owner,
+            soundcloud_owner::disconnect_soundcloud_owner,
+            soundcloud_owner::soundcloud_owner_list,
+            soundcloud_owner::read_soundcloud_owner,
+            soundcloud_artist::soundcloud_artist_music,
             musicbrainz_catalog::search_catalog_artists,
             catalog_watch::catalog_watch_status,
             catalog_watch::catalog_set_followed,
@@ -1873,6 +2071,8 @@ pub fn run() {
             musicbrainz_catalog::status_catalog_route,
             musicbrainz_catalog::configure_catalog_route,
             save_state,
+            get_dial,
+            save_dial,
             finish_close,
             import_files,
             upload_files_to_vk,
@@ -1916,6 +2116,28 @@ mod storage_tests {
             assert!(!allowed_vk(&url::Url::parse(value).unwrap()), "{value}");
         }
     }
+    #[test]
+    fn soundcloud_external_links_are_limited_to_first_party_https_hosts() {
+        for value in [
+            "https://soundcloud.com/artist/track",
+            "https://www.soundcloud.com/artist",
+            "https://m.soundcloud.com/artist/track",
+            "https://on.soundcloud.com/abc",
+            "https://developers.soundcloud.com/docs/api/guide",
+        ] {
+            assert!(allowed_soundcloud(&url::Url::parse(value).unwrap()), "{value}");
+        }
+        for value in [
+            "http://soundcloud.com/",
+            "https://soundcloud.com:444/",
+            "https://user:secret@soundcloud.com/",
+            "https://soundcloud.com.evil.example/",
+            "https://evil.example/?url=https://soundcloud.com/",
+            "file:///soundcloud.com",
+        ] {
+            assert!(!allowed_soundcloud(&url::Url::parse(value).unwrap()), "{value}");
+        }
+    }
     fn imported_fixture(source_id:&str, count:usize)->serde_json::Value {
         serde_json::json!({"id":"untrusted-renderer-id","service":"spotify","sourceId":source_id,"sourceUrl":"https://open.spotify.com/playlist/test?token=PRIVATE#PRIVATE","title":"Imported","total":count,"complete":true,"warnings":[],"importedAt":1700000000000_i64,"entries":(0..count).map(|position|serde_json::json!({"sourceId":"same-recording","title":"Repeated song","artists":["Artist"],"album":"Album","duration":123.4,"position":position,"trackId":"vk-1-7","resolution":"matched","isrc":"US-ABC-26-12345","explicit":false})).collect::<Vec<_>>()})
     }
@@ -1955,7 +2177,19 @@ mod storage_tests {
         assert_eq!(restored.tracks[0].explicit, Some(false));
         assert_eq!(restored.tracks[0].artist_card.as_deref(), Some("unknown"));
         assert!(restored.settings.prefer_soundcloud);
-        assert!(restored.settings.prefer_explicit);
+        assert!(!restored.settings.prefer_explicit);
+    }
+    #[test]
+    fn removed_uncensored_preference_is_disabled_in_saved_profiles() {
+        let mut state = defaults();
+        state.settings.prefer_explicit = true;
+        state.settings.volume = 0.45;
+        let saved = sanitized(state, &HashMap::new());
+        assert!(!saved.settings.prefer_explicit);
+        assert!(saved.settings.prefer_soundcloud);
+        assert_eq!(saved.settings.volume, 0.45);
+        let restored: PersistedState = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert!(!restored.settings.prefer_explicit);
     }
     #[test]
     fn native_vk_mapping_uses_real_artist_metadata_and_preserves_recording_version() {
@@ -1982,6 +2216,23 @@ mod storage_tests {
             remote: Some(RemoteTrack { owner_id: 1, audio_id: id, access_key: None,
                 in_library, search_result: !in_library }), ..Default::default() }
     }
+    fn soundcloud_fixture(id: i64, in_library: bool) -> Track {
+        Track {
+            id: format!("sc-{id}"),
+            source: "soundcloud".into(),
+            title: format!("SoundCloud {id}"),
+            available: true,
+            soundcloud: Some(SoundCloudTrackRef {
+                id: id.to_string(),
+                permalink_url: Some(format!("https://soundcloud.com/artist/track-{id}")),
+                uploader: None,
+                streamable: true,
+                search_result: !in_library,
+                in_library,
+            }),
+            ..Default::default()
+        }
+    }
     #[test]
     fn next_search_keeps_recent_pages_and_registers_playlist_only_results() {
         let mut state = defaults();
@@ -1993,6 +2244,18 @@ mod storage_tests {
         assert_eq!(state.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             vec!["vk-1-1", "vk-1-2", "vk-1-3", "vk-1-4"]);
         assert!(state.tracks[2].remote.as_ref().unwrap().search_result);
+    }
+    #[test]
+    fn soundcloud_results_are_bounded_and_native_save_wins_over_stale_search() {
+        let mut state = defaults();
+        state.tracks = vec![soundcloud_fixture(1, false), soundcloud_fixture(2, true)];
+        let mut results = vec![soundcloud_fixture(1, false), soundcloud_fixture(2, false), soundcloud_fixture(3, false)];
+        merge_web_search_results(&mut state, &mut results).unwrap();
+        assert!(state.tracks.iter().any(|track| track.id == "sc-3"));
+        let saved = state.tracks.iter().find(|track| track.id == "sc-2").unwrap();
+        assert!(saved.soundcloud.as_ref().unwrap().in_library);
+        assert!(!saved.soundcloud.as_ref().unwrap().search_result);
+        assert!(saved.available);
     }
     #[test]
     fn transient_registry_is_bounded_refreshes_recency_and_never_evicts_pinned_or_owned_rows() {

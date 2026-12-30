@@ -12,6 +12,11 @@ export function artworkSeed(value: string): number {
   return hash >>> 0
 }
 
+export function artworkPalette(value: string) {
+  const [base, first, second] = COLORS[(artworkSeed(value) >>> 4) % COLORS.length]
+  return { base, first, second }
+}
+
 const AbstractArtwork = memo(function AbstractArtwork({ seed }: { seed: number }) {
   const id = `art-${useId().replace(/:/g, '')}`
   const [background, first, second] = COLORS[(seed >>> 4) % COLORS.length]
@@ -29,9 +34,11 @@ const AbstractArtwork = memo(function AbstractArtwork({ seed }: { seed: number }
 
 export const TrackArtwork = memo(function TrackArtwork({ track, className = 'track-cover', children }: Props) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null)
   const showImage = Boolean(track.artwork && track.artwork !== failedUrl)
   return <span className={`artwork-container ${className}`}>
-    {showImage ? <img src={track.artwork} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailedUrl(track.artwork || null)} /> : <AbstractArtwork seed={artworkSeed(track.id || `${track.artist}\n${track.title}`)} />}
+    <AbstractArtwork seed={artworkSeed(track.id || `${track.artist}\n${track.title}`)} />
+    {showImage && <img className={loadedUrl === track.artwork ? 'is-loaded' : ''} src={track.artwork} alt="" loading="lazy" decoding="async" draggable={false} onLoad={() => setLoadedUrl(track.artwork || null)} onError={() => { setFailedUrl(track.artwork || null); setLoadedUrl(null) }} />}
     {children}
   </span>
 })

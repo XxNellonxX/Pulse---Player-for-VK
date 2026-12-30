@@ -1,10 +1,12 @@
 //! Account-scoped source links and a bounded, private in-process media relay.
 //! No signed provider URLs, secrets or audio files are persisted.
 use crate::{
+    merge_web_search_results,
     soundcloud_catalog::{
-        validate_range, Candidate, CatalogError, CatalogPage, PlaybackCacheScope, SoundCloudCatalog,
+        validate_range, Candidate, CatalogError, CatalogPage, PlaybackCacheScope, PlaybackRoute,
+        SoundCloudCatalog, StreamGrant,
     },
-    vk_web, AppState,
+    vk_web, AppState, ArtistRef, SoundCloudTrackRef, Track,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -38,6 +40,7 @@ pub struct SourceState {
     credential_dialog_lock: tokio::sync::Mutex<()>,
     generation: AtomicU64,
     media_slots: tokio::sync::Semaphore,
+    oauth_cancelled: std::sync::atomic::AtomicBool,
 }
 impl Default for SourceState {
     fn default() -> Self {
@@ -49,13 +52,15 @@ impl Default for SourceState {
             credential_dialog_lock: tokio::sync::Mutex::new(()),
             generation: AtomicU64::new(0),
             media_slots: tokio::sync::Semaphore::new(4),
+            oauth_cancelled: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
 struct Session {
     catalog: Arc<SoundCloudCatalog>,
     cache_scope: PlaybackCacheScope,
-    guard: vk_web::UploadGuard,
+    route: PlaybackRoute,
+    guard: Option<vk_web::UploadGuard>,
     urls: Vec<String>,
     created_at: i64,
     generation: u64,
@@ -66,6 +71,24 @@ struct Configuration {
     client_id: String,
     client_secret: String,
     proxy: Option<String>,
+}
+impl SourceState {
+    pub fn oauth_client(&self) -> Result<(String,String),String> {
+        let app = crate::service_imports::app_handle()?;
+        // The same Client ID and Secret configured for search/catalog also
+        // authorize the account OAuth flow. Prefer the live profile store;
+        // the legacy owner entry is only a read-only migration fallback.
+        let saved = credential_entry(&app).ok().and_then(|entry| stored_configuration(&entry).ok().flatten());
+        let legacy = std::env::var("PULSE_SOUNDCLOUD_OWNER_PROFILE").ok()
+            .and_then(|profile| crate::credential_store::Entry::new("ru.vkplayer.desktop.soundcloud", &profile).ok())
+            .and_then(|entry| stored_configuration(&entry).ok().flatten());
+        saved.or(legacy)
+            .or_else(|| { let config=environment_configuration(); (!config.client_id.is_empty() && !config.client_secret.is_empty()).then_some(config) })
+            .map(|config| (config.client_id,config.client_secret)).ok_or_else(|| "Ключи SoundCloud не настроены".to_string())
+    }
+    pub fn begin_connection(&self) { self.oauth_cancelled.store(false, Ordering::SeqCst); }
+    pub fn cancel_connection(&self, _epoch: u64) { self.oauth_cancelled.store(true, Ordering::SeqCst); }
+    pub(crate) fn connection_cancelled(&self) -> bool { self.oauth_cancelled.swap(false,Ordering::SeqCst) }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -104,6 +127,8 @@ pub struct Status {
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     managed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,20 +137,97 @@ pub struct Prepared {
     title: String,
     explicit: Option<bool>,
     source_id: String,
+    format: String,
 }
 
-fn credential_entry(app: &AppHandle) -> Result<keyring::Entry, String> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundCloudSearchPage {
+    items: Vec<Track>,
+    next_href: Option<String>,
+}
+
+/// Converts a validated catalog candidate into the native registry shape.
+/// The renderer never supplies SoundCloud IDs or playback URLs directly.
+pub(crate) fn track_from_candidate(
+    candidate: Candidate,
+    search_result: bool,
+    in_library: bool,
+) -> Option<Track> {
+    if candidate.id.is_empty()
+        || candidate.id.len() > 20
+        || candidate.id.starts_with('0')
+        || !candidate.id.bytes().all(|byte| byte.is_ascii_digit())
+        || !candidate.duration.is_finite()
+        || !(0.0..=864_000.0).contains(&candidate.duration)
+    {
+        return None;
+    }
+    let uploader = candidate
+        .uploader
+        .clone()
+        .filter(crate::soundcloud_uploader_valid);
+    let artist_refs = uploader
+        .as_ref()
+        .filter(|uploader| {
+            uploader
+                .username
+                .trim()
+                .eq_ignore_ascii_case(candidate.artist.trim())
+        })
+        .map(|uploader| {
+            vec![ArtistRef {
+                id: format!("sc-{}", uploader.id),
+                name: uploader.username.clone(),
+            }]
+        })
+        .unwrap_or_default();
+    let artwork = candidate
+        .artwork_url
+        .clone()
+        .or_else(|| uploader.as_ref().and_then(|value| value.avatar_url.clone()));
+    let permalink_url = candidate.permalink_url.clone();
+    let artist_card = Some(if artist_refs.is_empty() { "absent" } else { "present" }.into());
+    Some(Track {
+        id: format!("sc-{}", candidate.id),
+        title: candidate.title.clone(),
+        artist: candidate.artist.clone(),
+        album: String::new(),
+        duration: candidate.duration,
+        artwork,
+        url: permalink_url.clone().unwrap_or_default(),
+        source: "soundcloud".into(),
+        added_at: crate::now(),
+        available: candidate.streamable,
+        remote: None,
+        artist_refs,
+        version: None,
+        isrc: candidate.isrc.clone(),
+        explicit: candidate.explicit,
+        artist_card,
+        soundcloud: Some(SoundCloudTrackRef {
+            id: candidate.id,
+            permalink_url,
+            uploader,
+            streamable: candidate.streamable,
+            search_result,
+            in_library,
+        }),
+    })
+}
+
+fn credential_entry(app: &AppHandle) -> Result<crate::credential_store::Entry, String> {
     let key = crate::data_dir(app).to_string_lossy().into_owned();
-    keyring::Entry::new("ru.vkplayer.desktop.soundcloud", &key)
+    crate::credential_store::Entry::new("ru.vkplayer.desktop.soundcloud", &key)
         .map_err(|_| "Хранилище учётных данных SoundCloud недоступно.".into())
 }
 
-fn stored_configuration(entry: &keyring::Entry) -> Result<Option<Configuration>, String> {
+fn stored_configuration(entry: &crate::credential_store::Entry) -> Result<Option<Configuration>, String> {
     match entry.get_password() {
         Ok(value) => serde_json::from_str(&value).map(Some).map_err(|_| {
             "Не удалось прочитать настройки SoundCloud. Сохранённые данные не изменены.".into()
         }),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(crate::credential_store::Error::NoEntry) => Ok(None),
         Err(_) => Err("Система не разрешила прочитать сохранённый доступ SoundCloud.".into()),
     }
 }
@@ -173,26 +275,27 @@ fn merge_configuration(
     })
 }
 
-fn catalog(app: &AppHandle) -> Result<Arc<SoundCloudCatalog>, String> {
+pub(crate) fn catalog(app: &AppHandle) -> Result<Arc<SoundCloudCatalog>, String> {
     let shared = app.state::<SourceState>();
     let mut cache = shared.catalog.lock().unwrap();
     if let Some(client) = cache.as_ref() {
         return Ok(client.clone());
     }
-    if let Some(gateway) = crate::gateway_client::Gateway::configured()? {
-        let client = Arc::new(SoundCloudCatalog::from_gateway(gateway));
-        *cache = Some(client.clone());
-        return Ok(client);
-    }
-    let stored = stored_configuration(&credential_entry(app)?)?;
+    let stored = credential_entry(app)
+        .ok()
+        .and_then(|entry| stored_configuration(&entry).ok().flatten());
     let client = match stored {
         Some(config) => {
             SoundCloudCatalog::from_config(config.client_id, config.client_secret, config.proxy)
                 .map_err(|e| e.to_string())?
         }
-        None => SoundCloudCatalog::from_env()
-            .map_err(|e| e.to_string())?
-            .ok_or("SoundCloud ещё не подключён. Откройте настройки источников.")?,
+        None => match SoundCloudCatalog::from_env().map_err(|e| e.to_string())? {
+            Some(client) => client,
+            None => match crate::gateway_client::Gateway::configured()? {
+                Some(gateway) => SoundCloudCatalog::from_gateway(gateway),
+                None => SoundCloudCatalog::public(),
+            },
+        },
     };
     let client = Arc::new(client);
     *cache = Some(client.clone());
@@ -281,6 +384,38 @@ fn sanitized_binding(mut binding: Binding) -> Result<Binding, String> {
     }
     candidate.permalink_url = public_metadata_url(candidate.permalink_url.take(), false);
     candidate.artwork_url = public_metadata_url(candidate.artwork_url.take(), true);
+    candidate.uploader = candidate.uploader.take().and_then(|mut uploader| {
+        uploader.id = uploader.id.trim().to_owned();
+        uploader.username = uploader
+            .username
+            .chars()
+            .filter(|character| !character.is_control())
+            .take(200)
+            .collect::<String>()
+            .trim()
+            .to_owned();
+        uploader.permalink_url = public_metadata_url(uploader.permalink_url.take(), false);
+        uploader.avatar_url = public_metadata_url(uploader.avatar_url.take(), true);
+        uploader.full_name = uploader.full_name.take().map(|value| {
+            value
+                .chars()
+                .filter(|character| !character.is_control())
+                .take(200)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        }).filter(|value| !value.is_empty());
+        uploader.description = uploader.description.take().map(|value| {
+            value
+                .chars()
+                .filter(|character| !character.is_control())
+                .take(2000)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        }).filter(|value| !value.is_empty());
+        crate::soundcloud_uploader_valid(&uploader).then_some(uploader)
+    });
     candidate.isrc = candidate
         .isrc
         .take()
@@ -339,14 +474,20 @@ pub async fn soundcloud_status(app: AppHandle) -> Status {
         Ok(client) => Status {
             configured: true,
             proxy: client.uses_proxy(),
-            message: if client.is_managed() { "Подключение через Pulse настроено. Доступ проверяется при поиске и воспроизведении." } else { "SoundCloud настроен. Доступ к API проверяется при поиске." }.into(),
+            message: match client.mode() {
+                "managed" => "Подключение через Pulse настроено. При недоступности сервера используется публичный резерв SoundCloud.",
+                "direct" => "Личные ключи SoundCloud сохранены. При ошибке API используется публичный веб-резерв.",
+                _ => "Публичный веб-резерв SoundCloud готов. Личные ключи не обязательны; их можно добавить как основной официальный маршрут.",
+            }.into(),
             managed: client.is_managed().then_some(true),
+            mode: Some(client.mode().into()),
         },
         Err(message) => Status {
             configured: false,
             proxy: false,
             message,
             managed: None,
+            mode: None,
         },
     }
 }
@@ -366,9 +507,6 @@ fn apply_configuration(
     client_secret: &str,
     proxy: Option<&str>,
 ) -> Result<Arc<SoundCloudCatalog>, String> {
-    if crate::gateway_client::Gateway::configured()?.is_some() {
-        return Err("В этой сборке подключение SoundCloud обслуживает Pulse. Личные ключи не нужны.".into());
-    }
     let shared = app.state::<SourceState>();
     let _lock = shared.configuration_lock.lock().unwrap();
     let entry = credential_entry(app)?;
@@ -470,12 +608,7 @@ async fn select_credential_file(app: &AppHandle) -> Option<PathBuf> {
     }
     #[cfg(not(debug_assertions))]
     let _ = app;
-    rfd::AsyncFileDialog::new()
-        .set_title("Импорт доступа SoundCloud")
-        .add_filter("SoundCloud JSON", &["json"])
-        .pick_file()
-        .await
-        .map(|file| file.path().to_path_buf())
+    crate::file_picker::pick_json_file(app, "Импорт доступа SoundCloud").await
 }
 
 #[tauri::command]
@@ -497,7 +630,7 @@ pub async fn import_soundcloud_credentials(app: AppHandle) -> Result<Option<Stat
         &imported.client_secret,
         imported.proxy.as_deref(),
     )?;
-    Ok(Some(Status { configured: true, proxy: client.uses_proxy(), managed: None, message: "Ключи SoundCloud импортированы и сохранены в защищённом хранилище системы. Нажмите «Проверить доступ», чтобы проверить API.".into() }))
+    Ok(Some(Status { configured: true, proxy: client.uses_proxy(), managed: None, mode: Some(client.mode().into()), message: "Ключи SoundCloud импортированы и сохранены в защищённом хранилище системы. Нажмите «Проверить доступ», чтобы проверить API.".into() }))
 }
 
 #[tauri::command]
@@ -505,7 +638,7 @@ pub async fn check_soundcloud_connection(app: AppHandle) -> Result<Status, Strin
     let shared = app.state::<SourceState>();
     let generation = shared.generation.load(Ordering::SeqCst);
     let client = catalog(&app)?;
-    client
+    let route = client
         .check_connection()
         .await
         .map_err(|error| error.to_string())?;
@@ -515,7 +648,12 @@ pub async fn check_soundcloud_connection(app: AppHandle) -> Result<Status, Strin
                 .into(),
         );
     }
-    Ok(Status { configured: true, proxy: client.uses_proxy(), managed: client.is_managed().then_some(true), message: "Авторизация и публичный поиск SoundCloud проверены. Воспроизведение этой проверкой не подтверждено.".into() })
+    let (mode, message) = match route {
+        PlaybackRoute::Managed => ("managed", "Сервер Pulse и поиск SoundCloud проверены. Воспроизведение этой проверкой не подтверждено."),
+        PlaybackRoute::Direct => ("direct", "Официальный API SoundCloud и поиск проверены. Воспроизведение этой проверкой не подтверждено."),
+        PlaybackRoute::Public => ("public", "Публичный веб-резерв SoundCloud отвечает. Основной API не подтвердил доступ; воспроизведение проверяется при запуске трека."),
+    };
+    Ok(Status { configured: true, proxy: client.uses_proxy(), managed: client.is_managed().then_some(true), mode: Some(mode.into()), message: message.into() })
 }
 #[tauri::command]
 pub async fn search_soundcloud(app: AppHandle, query: String) -> Result<CatalogPage, String> {
@@ -524,6 +662,78 @@ pub async fn search_soundcloud(app: AppHandle, query: String) -> Result<CatalogP
         .await
         .map_err(|e| e.to_string())
 }
+
+#[tauri::command]
+pub async fn search_soundcloud_tracks(
+    app: AppHandle,
+    query: String,
+    cursor: Option<String>,
+) -> Result<SoundCloudSearchPage, String> {
+    let query = query.trim().chars().take(200).collect::<String>();
+    if query.is_empty() {
+        return Ok(SoundCloudSearchPage {
+            items: Vec::new(),
+            next_href: None,
+        });
+    }
+    let page = catalog(&app)?
+        .search(&query, cursor.as_deref(), 30)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut items = page
+        .items
+        .into_iter()
+        .filter_map(|candidate| track_from_candidate(candidate, true, false))
+        .collect::<Vec<_>>();
+    if items.is_empty() && page.next_href.is_some() {
+        return Err("SoundCloud вернул пустую страницу поиска. Повторите запрос.".into());
+    }
+    let shared = app.state::<AppState>();
+    let _storage = shared.storage_lock.lock().unwrap();
+    let mut state = shared.state.lock().unwrap();
+    merge_web_search_results(&mut state, &mut items)?;
+    Ok(SoundCloudSearchPage {
+        items,
+        next_href: page.next_href,
+    })
+}
+
+#[tauri::command]
+pub async fn save_soundcloud_track(app: AppHandle, track_id: String) -> Result<Track, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        // Both native search IDs (sc-42) and edition previews (sc:42) refer
+        // to the same registered recording. Match the numeric source too.
+        let numeric = track_id.strip_prefix("sc-").or_else(|| track_id.strip_prefix("sc:"))
+            .filter(|id| !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()) && !id.starts_with('0'));
+        let shared = app.state::<AppState>();
+        let _storage = shared.storage_lock.lock().unwrap();
+        let mut state = shared.state.lock().unwrap();
+        let track = state
+            .tracks
+            .iter_mut()
+            .find(|track| track.source == "soundcloud" && (track.id == track_id
+                || numeric.is_some_and(|id| track.id == format!("sc-{id}")
+                    || track.soundcloud.as_ref().is_some_and(|source| source.id == id && track.id == format!("sc:{id}")))))
+            .ok_or("SoundCloud-трек не найден в результатах поиска.")?;
+        let source = track
+            .soundcloud
+            .as_mut()
+            .ok_or("У трека отсутствуют данные SoundCloud.")?;
+        if !source.streamable {
+            return Err("SoundCloud не разрешает воспроизведение этой записи.".into());
+        }
+        source.search_result = false;
+        source.in_library = true;
+        track.available = true;
+        track.added_at = crate::now();
+        let saved = track.clone();
+        crate::save_locked(&app, &shared)?;
+        Ok(saved)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn resolve_soundcloud_candidate(
     app: AppHandle,
@@ -619,12 +829,72 @@ pub async fn resolve_soundcloud(app: AppHandle, track_id: String) -> Result<Prep
         return Err("Сеанс изменился. Запуск отменён.".into());
     }
     checked_track(&app, &track_id)?;
-    let url = grant
+    prepare_session(&shared, client, grant, Some(guard), generation)
+}
+
+#[tauri::command]
+pub async fn resolve_soundcloud_track(app: AppHandle, track_id: String) -> Result<Prepared, String> {
+    let shared = app.state::<SourceState>();
+    let generation = shared.generation.load(Ordering::SeqCst);
+    let source_id = app
+        .state::<AppState>()
+        .state
+        .lock()
+        .unwrap()
+        .tracks
+        .iter()
+        .find(|track| track.id == track_id && track.source == "soundcloud")
+        .and_then(|track| track.soundcloud.as_ref())
+        .filter(|source| source.streamable)
+        .map(|source| source.id.clone())
+        .ok_or("SoundCloud-трек не найден или недоступен для воспроизведения.")?;
+    let client = catalog(&app)?;
+    let cache_generation = client
+        .playback_context(0, 0, generation)
+        .map_err(|e| e.to_string())?;
+    let grant = client
+        .streams(&source_id, cache_generation)
+        .await
+        .map_err(|e| e.to_string())?;
+    if generation != shared.generation.load(Ordering::SeqCst) {
+        return Err("Сеанс изменился. Запуск отменён.".into());
+    }
+    let still_registered = app
+        .state::<AppState>()
+        .state
+        .lock()
+        .unwrap()
+        .tracks
+        .iter()
+        .any(|track| {
+            track.id == track_id
+                && track.source == "soundcloud"
+                && track
+                    .soundcloud
+                    .as_ref()
+                    .is_some_and(|source| source.id == source_id && source.streamable)
+        });
+    if !still_registered {
+        return Err("SoundCloud-трек больше не зарегистрирован в библиотеке.".into());
+    }
+    prepare_session(&shared, client, grant, None, generation)
+}
+
+fn prepare_session(
+    shared: &SourceState,
+    client: Arc<SoundCloudCatalog>,
+    grant: StreamGrant,
+    guard: Option<vk_web::UploadGuard>,
+    generation: u64,
+) -> Result<Prepared, String> {
+    let source = grant
         .sources
-        .first()
-        .ok_or("SoundCloud не вернул полный поток.")?
-        .url
-        .clone();
+        .iter()
+        .find(|source| source.format == "hls")
+        .or_else(|| grant.sources.first())
+        .ok_or("SoundCloud не вернул полный поток.")?;
+    let url = source.url.clone();
+    let format = source.format.clone();
     let token = hex::encode(rand::random::<[u8; 24]>());
     let mut sessions = shared.sessions.lock().unwrap();
     sessions.retain(|_, s| session_current(s.created_at, s.generation, generation, crate::now()));
@@ -639,6 +909,7 @@ pub async fn resolve_soundcloud(app: AppHandle, track_id: String) -> Result<Prep
         Session {
             catalog: client,
             cache_scope: grant.cache_scope,
+            route: grant.route,
             guard,
             urls: vec![url],
             created_at: crate::now(),
@@ -649,7 +920,8 @@ pub async fn resolve_soundcloud(app: AppHandle, track_id: String) -> Result<Prep
         path: format!("{token}/0"),
         title: grant.track.title,
         explicit: grant.track.explicit,
-        source_id: binding.candidate.id,
+        source_id: grant.track.id,
+        format,
     })
 }
 #[tauri::command]
@@ -846,10 +1118,11 @@ pub async fn serve(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8
                 s.created_at,
                 s.generation,
                 s.cache_scope,
+                s.route,
             )
         })
     });
-    let Some((client, guard, url, created_at, generation, cache_scope)) = session else {
+    let Some((client, guard, url, created_at, generation, cache_scope, route)) = session else {
         return media_response(404, "text/plain", vec![], None);
     };
     if !session_current(
@@ -857,16 +1130,20 @@ pub async fn serve(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8
         generation,
         shared.generation.load(Ordering::SeqCst),
         crate::now(),
-    ) || !vk_web::check_upload_guard(&app, &guard)
+    ) || guard
+        .as_ref()
+        .is_some_and(|guard| !vk_web::check_upload_guard(&app, guard))
     {
         return media_response(410, "text/plain", vec![], None);
     }
-    let resource = match client.fetch_media(&url, range, cache_scope).await {
+    let resource = match client.fetch_media(&url, range, cache_scope, route).await {
         Ok(r) => r,
         Err(error) => return source_error_response(error),
     };
     if generation != shared.generation.load(Ordering::SeqCst)
-        || !vk_web::check_upload_guard(&app, &guard)
+        || guard
+            .as_ref()
+            .is_some_and(|guard| !vk_web::check_upload_guard(&app, guard))
     {
         return media_response(410, "text/plain", vec![], None);
     }
@@ -884,7 +1161,7 @@ pub async fn serve(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8
             if session.generation != shared.generation.load(Ordering::SeqCst) {
                 return Err("Сеанс завершён.".into());
             }
-            let checked = client.validate_source(upstream.as_str()).map_err(|_|"Неподдерживаемый медиаканал.")?;
+            let checked = client.validate_source_for(route, upstream.as_str()).map_err(|_|"Неподдерживаемый медиаканал.")?;
             register_checked_media_url(&mut session.urls, checked)
         });
         match result {
@@ -915,6 +1192,50 @@ pub async fn serve(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn candidate(artist: &str, uploader_name: &str) -> Candidate {
+        Candidate {
+            provider: "soundcloud".into(),
+            urn: "soundcloud:tracks:42".into(),
+            id: "42".into(),
+            title: "Breath".into(),
+            artist: artist.into(),
+            duration: 182.5,
+            isrc: Some("USABC2612345".into()),
+            explicit: Some(true),
+            access: "playable".into(),
+            streamable: true,
+            permalink_url: Some("https://soundcloud.com/t1de/breath".into()),
+            artwork_url: None,
+            uploader: Some(crate::soundcloud_catalog::SoundCloudUploader {
+                id: "7".into(),
+                username: uploader_name.into(),
+                permalink_url: Some("https://soundcloud.com/t1de".into()),
+                avatar_url: Some("https://i1.sndcdn.com/avatar.jpg".into()),
+                full_name: None,
+                followers: Some(10),
+                track_count: Some(2),
+                description: None,
+                verified: true,
+            }),
+        }
+    }
+
+    #[test]
+    fn candidate_mapping_keeps_native_identity_and_only_links_matching_uploader() {
+        let track = track_from_candidate(candidate("t1de", "t1de"), true, false).unwrap();
+        assert_eq!(track.id, "sc-42");
+        assert_eq!(track.source, "soundcloud");
+        assert_eq!(track.artist_refs[0].id, "sc-7");
+        assert_eq!(track.artist_card.as_deref(), Some("present"));
+        assert!(track.available);
+        let source = track.soundcloud.unwrap();
+        assert!(source.search_result && !source.in_library);
+
+        let different = track_from_candidate(candidate("Another Artist", "Uploader"), true, false).unwrap();
+        assert!(different.artist_refs.is_empty());
+        assert_eq!(different.artist_card.as_deref(), Some("absent"));
+    }
 
     #[test]
     fn expired_source_returns_renewable_410_while_other_failures_keep_502() {
@@ -1004,6 +1325,7 @@ mod tests {
         assert!(merged.proxy.is_none());
         let status = serde_json::to_string(&Status {
             managed: None,
+            mode: Some("direct".into()),
             configured: true,
             proxy: false,
             message: "Импорт завершён".into(),
@@ -1100,6 +1422,7 @@ mod tests {
                 artwork_url: Some(
                     "https://i1.sndcdn.com/art.jpg?token=private-test-capability".into(),
                 ),
+                uploader: None,
             },
         }
     }
@@ -1200,6 +1523,25 @@ mod tests {
             .candidate
             .artwork_url
             .is_none());
+        let mut malicious = binding(10);
+        malicious.candidate.uploader = Some(crate::soundcloud_catalog::SoundCloudUploader {
+            id: "7".into(),
+            username: "Artist\u{0007}Name".into(),
+            permalink_url: Some("https://soundcloud.com/artist?token=PRIVATE".into()),
+            avatar_url: Some("https://evil.example/avatar.jpg?token=PRIVATE".into()),
+            full_name: Some("Artist\u{0007} Name".into()),
+            followers: Some(10),
+            track_count: Some(2),
+            description: Some("Bio\u{0007} text".into()),
+            verified: true,
+        });
+        let cleaned = sanitized_binding(malicious).unwrap().candidate.uploader.unwrap();
+        assert_eq!(cleaned.username, "ArtistName");
+        assert!(cleaned.avatar_url.is_none());
+        assert_eq!(cleaned.permalink_url.as_deref(), Some("https://soundcloud.com/artist"));
+        assert_eq!(cleaned.full_name.as_deref(), Some("Artist Name"));
+        assert_eq!(cleaned.description.as_deref(), Some("Bio text"));
+        assert!(!serde_json::to_string(&cleaned).unwrap().contains("PRIVATE"));
         assert!(sanitized_binding(binding(0)).is_err());
     }
 

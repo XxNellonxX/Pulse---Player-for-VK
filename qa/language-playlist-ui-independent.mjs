@@ -84,5 +84,22 @@ try {
     assert.equal(await page.getByRole('button', { name: 'Все', exact: true }).isDisabled(), true);
     assert.deepEqual(await page.evaluate(() => window.__saved), []);
   });
+  await scenario('local playlist initially offers every source, puts own music first, and accepts temporarily unavailable tracks', async page => {
+    await page.evaluate(() => window.__renderComposer([
+      window.__track('sc', 'unknown', { source: 'soundcloud', soundcloud: { id: '41', streamable: true, inLibrary: false } }),
+      window.__track('discovery', 'unknown', { remote: { ownerId: 9, audioId: 2, inLibrary: false } }),
+      window.__track('local', 'unknown', { source: 'local', available: false, remote: undefined }),
+      window.__track('own', 'unknown', { remote: { ownerId: 42, audioId: 1, inLibrary: true } }),
+    ], { initialDestination: 'local' }));
+    assert.deepEqual(await page.locator('.composer-library-row strong').allTextContents(), ['Song local', 'Song own', 'Song sc', 'Song discovery']);
+    assert.equal(await page.locator('.composer-library-row:disabled').count(), 0);
+    await page.getByLabel('Название', { exact: true }).fill('Offline favourites');
+    await page.locator('.composer-library-row').filter({ hasText: 'Song local' }).click();
+    await page.locator('.composer-library-row').filter({ hasText: 'Song own' }).click();
+    await page.locator('.composer-library-row').filter({ hasText: 'Song sc' }).click();
+    await page.getByRole('button', { name: 'Создать плейлист', exact: true }).click();
+    await page.waitForFunction(() => window.__saved.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.__saved[0]), { title: 'Offline favourites', description: '', trackIds: ['local', 'own', 'sc'], destination: 'local' });
+  });
   console.log(JSON.stringify({ passed: checks.length, checks, realAccountMutation: false, nativeProfiles: false }));
 } finally { await browser.close(); }

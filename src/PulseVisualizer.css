@@ -1,0 +1,125 @@
+/* Fixed-resolution geometry driven only by measured spectrum frames and onsets. */
+.pulse-visualizer {
+  display: inline-flex; position: relative; min-width: 0; height: 100%; pointer-events: none;
+  --v: 0; --kick: 0; --level: 0; --low: 0; --mid: 0; --high: 0; --beat: 0; --phase: 0;
+  --pulse-ink: color-mix(in srgb, var(--accent) 76%, var(--text));
+  transition: opacity 180ms ease;
+}
+
+/* Compact equalizer used in menus and the floating player. */
+.pulse-visualizer.bars { align-items: center; justify-content: center; gap: clamp(1px, .32vw, 2.5px); padding: 0 4px; overflow: visible; }
+.pulse-visualizer.bars > i {
+  display: block; flex: 1 1 0; max-width: 4px; width: 100%; height: calc(3px + var(--v) * 96%); min-height: 3px;
+  border-radius: 99px; transform-origin: center;
+  transform: scaleX(calc(.88 + var(--beat) * .28)) scaleY(calc(.88 + var(--beat) * .24 + var(--level) * .05));
+  opacity: calc(.4 + var(--v) * .6);
+  background: linear-gradient(to top, color-mix(in srgb, var(--accent) 32%, transparent), color-mix(in srgb, var(--accent) 84%, white) 70%, color-mix(in srgb, var(--accent) 62%, white));
+  box-shadow: 0 0 calc(1px + var(--v) * 9px + var(--kick) * 2px) color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.pulse-visualizer.bars[data-live=true] { filter: drop-shadow(0 0 calc(4px + var(--level) * 12px + var(--beat) * 5px) color-mix(in srgb, var(--accent) 25%, transparent)); }
+.pulse-visualizer.bars[data-beat=true] > i { background: linear-gradient(to top, color-mix(in srgb, var(--accent) 42%, transparent), color-mix(in srgb, var(--accent) 72%, white), #fff); }
+
+/* Live waveform under the scrub rail: crisp symmetric capsules around a fine
+   horizon. A barely-there contour and wash add depth without hiding the rail. */
+.pulse-visualizer.ribbon { width: 100%; height: 100%; overflow: visible; }
+.spectrum-ribbon { display: block; width: 100%; height: 100%; overflow: visible; }
+.ribbon-baseline { stroke: color-mix(in srgb, var(--text) 20%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; opacity: .5; }
+.ribbon-bar {
+  stroke: color-mix(in srgb, var(--accent) 72%, white); stroke-width: 2px; stroke-linecap: round; vector-effect: non-scaling-stroke;
+  transform-box: fill-box; transform-origin: center; transform: scaleY(calc(.05 + var(--v) * .95));
+  opacity: calc(.16 + var(--v) * .84);
+}
+.spectrum-front { fill: color-mix(in srgb, var(--accent) 6%, transparent); stroke: none; }
+.spectrum-wash { fill: color-mix(in srgb, var(--accent) 3%, transparent); stroke: none; }
+.spectrum-trace {
+  fill: none; stroke: color-mix(in srgb, var(--pulse-ink) 55%, white); stroke-width: 1px; vector-effect: non-scaling-stroke;
+  stroke-linejoin: round; stroke-linecap: round; opacity: .56;
+  filter: drop-shadow(0 0 2.6px color-mix(in srgb, var(--accent) 55%, transparent));
+}
+.spectrum-ridge { fill: none; stroke: color-mix(in srgb, var(--accent) 42%, transparent); stroke-width: .8px; vector-effect: non-scaling-stroke; opacity: .42; }
+.pulse-visualizer.ribbon[data-live=true] { filter: drop-shadow(0 0 calc(3px + var(--level) * 5px + var(--beat) * 4px) color-mix(in srgb, var(--accent) 34%, transparent)); }
+.pulse-visualizer.ribbon[data-beat=true] .ribbon-bar { stroke: color-mix(in srgb, var(--accent) 70%, white); }
+.pulse-visualizer.ribbon[data-beat=true] .spectrum-trace { opacity: .82; stroke-width: 1.2px; }
+
+/* Tiny cover overlay in the floating widget. */
+.pulse-visualizer.widget { width: 100%; align-items: flex-end; justify-content: center; }
+.widget-voice {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 2px; width: 100%; height: 100%;
+  padding: 3px 4px; border-radius: 8px; overflow: hidden; box-sizing: border-box;
+}
+.widget-voice > i {
+  flex: 1 1 0; max-width: 3px; min-width: 1px; height: calc(2px + var(--v) * 94%); min-height: 2px; border-radius: 99px;
+  transform: scaleY(calc(.78 + var(--beat) * .56 + var(--level) * .08)); transform-origin: center;
+  background: linear-gradient(to top, color-mix(in srgb, var(--accent) 44%, transparent), color-mix(in srgb, var(--accent) 76%, white));
+  box-shadow: 0 0 calc(1px + var(--v) * 5px + var(--beat) * 2px) color-mix(in srgb, var(--accent) 38%, transparent);
+  opacity: calc(.46 + var(--v) * .54);
+}
+.widget-sheen {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 122%, color-mix(in srgb, var(--accent) 52%, transparent), transparent 73%),
+    radial-gradient(circle at 50% 100%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 55%);
+  opacity: calc(.13 + var(--level) * .52 + var(--beat) * .34);
+}
+.pulse-visualizer.widget[data-beat=true] .widget-voice { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 56%, transparent)); }
+
+/* Pulse bloom around the artwork: a mirrored radial equalizer, falling peak
+   sparks, a glass-smooth amplitude contour and beat-timed shock rings. */
+.pulse-visualizer.rings {
+  display: block; width: 100%; height: 100%;
+  filter: drop-shadow(0 0 calc(6px + var(--level) * 18px + var(--beat) * 12px) color-mix(in srgb, var(--accent) 28%, transparent));
+}
+.spectrum-rings { display: block; width: 100%; height: 100%; overflow: visible; }
+.spectrum-aura {
+  opacity: calc(.2 + var(--low) * .34 + var(--beat) * .24); filter: blur(1.5px);
+  transform-box: fill-box; transform-origin: center; transform: scale(calc(.94 + var(--low) * .04 + var(--beat) * .03));
+}
+.spectrum-baseline { fill: none; stroke: color-mix(in srgb, var(--text) 24%, transparent); stroke-width: .7px; vector-effect: non-scaling-stroke; opacity: .55; }
+.spectrum-orbit {
+  fill: none; stroke: color-mix(in srgb, var(--text) 34%, var(--accent)); stroke-width: .7px; vector-effect: non-scaling-stroke;
+  stroke-linecap: round; transform-origin: 120px 120px;
+}
+.spectrum-orbit-1 { stroke-dasharray: .8 5.2; opacity: calc(.32 + var(--level) * .4 + var(--beat) * .12); transform: rotate(calc(var(--phase) * -.7deg)); }
+.spectrum-orbit-2 { stroke-dasharray: 1.1 6.8; opacity: calc(.2 + var(--level) * .3); transform: rotate(calc(var(--phase) * .45deg)); }
+.spectrum-shock { fill: none; stroke: color-mix(in srgb, var(--accent) 62%, white); stroke-width: .9px; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; pointer-events: none; }
+.spectrum-shock-a { opacity: calc(var(--shock-a, 0) * .55); transform: scale(calc(1.3 - var(--shock-a, 0) * .45)); }
+.spectrum-shock-b { opacity: calc(var(--shock-b, 0) * .48); transform: scale(calc(1.3 - var(--shock-b, 0) * .45)); }
+.spectrum-halo { fill: none; stroke: color-mix(in srgb, var(--accent) 52%, var(--text)); stroke-width: .8px; vector-effect: non-scaling-stroke; stroke-linejoin: round; opacity: calc(.28 + var(--level) * .36); }
+.spectrum-rings .spectrum-trace {
+  fill: color-mix(in srgb, var(--accent) 6%, transparent); stroke: color-mix(in srgb, var(--accent) 68%, white);
+  stroke-width: 1.35px; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round;
+  filter: drop-shadow(0 0 calc(2px + var(--beat) * 4px) color-mix(in srgb, var(--accent) 60%, transparent));
+}
+.ring-spoke { --v: 0; --peak: 0; }
+.ring-bar {
+  stroke: color-mix(in srgb, var(--accent) 74%, white); stroke-width: 2.1px; stroke-linecap: round; vector-effect: non-scaling-stroke;
+  transform-box: view-box; transform-origin: 120px 38px; transform: scaleY(calc(.05 + var(--v) * .95));
+  opacity: calc(.14 + var(--v) * .86);
+}
+.ring-peak {
+  fill: color-mix(in srgb, var(--accent) 40%, white); opacity: calc(.08 + var(--peak) * .92);
+  transform: translateY(calc(var(--peak) * -30px));
+  filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--accent) 72%, transparent));
+}
+.pulse-visualizer.rings[data-beat=true] .ring-bar { stroke: color-mix(in srgb, var(--accent) 55%, white); }
+.pulse-visualizer.rings[data-beat=true] .spectrum-trace { stroke-width: 1.7px; }
+
+.pulse-visualizer:not(.is-active) { opacity: .36; }
+.pulse-visualizer[data-live=false] { opacity: .46; filter: none; }
+.pulse-visualizer[data-live=false] .spectrum-trace { stroke-opacity: .38; filter: none; }
+.pulse-visualizer[data-live=false] .ring-bar { opacity: .1; transform: scaleY(.04); }
+.pulse-visualizer[data-live=false] .ring-peak { opacity: 0; }
+.pulse-visualizer[data-live=false] .spectrum-halo { opacity: .16; }
+.pulse-visualizer[data-live=false] .spectrum-aura { opacity: .1; }
+.pulse-visualizer[data-live=false] .ribbon-bar { opacity: .12; transform: scaleY(.05); }
+.pulse-visualizer[data-live=false] .spectrum-shock { opacity: 0; }
+.pulse-visualizer[data-live=false] .spectrum-front, .pulse-visualizer[data-live=false] .spectrum-wash { opacity: .12; }
+@media (prefers-reduced-motion: reduce) {
+  .pulse-visualizer { opacity: .52; filter: none; }
+  .widget-voice > i, .pulse-visualizer.bars > i { opacity: .42; transform: none; }
+}
+.reduced-motion .pulse-visualizer { opacity: .52; filter: none; }
+.reduced-motion .widget-voice > i, .reduced-motion .pulse-visualizer.bars > i { opacity: .42; transform: none; }
+
+/* Harmony with the custom Pulse scrollbar: the accent pulls from the active theme. */
+:root[data-effects=calm] .pulse-visualizer { filter: none; }

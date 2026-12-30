@@ -147,10 +147,10 @@ export function CatalogView({ onSearchVk, route, onNavigate }: { onSearchVk: (qu
   const followedIds = new Set(followed.map(item => item.artist.id))
   const updates = (watch?.updates || []).filter(item => followedIds.has(item.artist.id) && (!effectiveUpdatesFilter || item.artist.id === effectiveUpdatesFilter))
   function switchTab(tab: 'search' | 'updates') { setCatalogTab(tab); onNavigate?.({ search: searchRequest, artist: artistRequest, tab }) }
-  function artistCard(item: CatalogArtistSummary) {
+  function artistCard(item: CatalogArtistSummary, index: number) {
     return <button className="catalog-artist-card" key={item.id} onClick={() => void openArtist({ id: item.id, name: item.name, offset: 0, previous: [] })}>
       <span className="catalog-artist-symbol"><Mic2 size={24} strokeWidth={1.3} /></span>
-      <span className="catalog-artist-copy"><strong>{item.name}</strong><span>{[kinds[item.kind || ''] || item.kind, item.country].filter(Boolean).join(', ') || 'Тип и страна не указаны'}</span>{item.disambiguation && <small>{item.disambiguation}</small>}</span>
+      <span className="catalog-artist-copy"><span className="catalog-artist-index">{String(searchPage!.offset + index + 1).padStart(2, '0')} / {kinds[item.kind || ''] || 'Музыкант'}</span><strong>{item.name}</strong><span>{[kinds[item.kind || ''] || item.kind, item.country].filter(Boolean).join(', ') || 'Тип и страна не указаны'}</span>{item.disambiguation && <small>{item.disambiguation}</small>}</span>
       <ArrowRight size={17} className="catalog-card-arrow" />
     </button>
   }
@@ -182,7 +182,7 @@ export function CatalogView({ onSearchVk, route, onNavigate }: { onSearchVk: (qu
       {data?.stale && <div className="catalog-cache-note" role="status">MusicBrainz сейчас недоступен. Показана сохранённая копия{timestamp ? ` от ${timestamp}` : ''}; сведения могли измениться.</div>}
       {!artistRequest && searchPage && <>
         <div className="catalog-section-title"><h2>Результаты поиска</h2><span>Запрос: {searchRequest?.query}</span></div>
-        {searchPage.artists.length ? <div className="catalog-artists">{searchPage.artists.map(artistCard)}</div> : <div className="catalog-empty"><Search size={29} /><h2>Артист не найден</h2><p>Попробуйте другое написание или псевдоним. MusicBrainz может знать не всех исполнителей.</p></div>}
+        {searchPage.artists.length ? <div className="catalog-artists">{searchPage.artists.map((item, index) => artistCard(item, index))}</div> : <div className="catalog-empty"><Search size={29} /><h2>Артист не найден</h2><p>Попробуйте другое написание или псевдоним. MusicBrainz может знать не всех исполнителей.</p></div>}
         <Pagination offset={searchPage.offset} count={searchPage.artists.length} hasMore={searchPage.hasMore} canPrevious={Boolean(searchRequest?.previous.length)} busy={Boolean(busy)} previous={searchPrevious} next={searchNext} label="Страницы артистов" />
       </>}
       {artist && artistPage && <>
@@ -195,7 +195,7 @@ export function CatalogView({ onSearchVk, route, onNavigate }: { onSearchVk: (qu
         {!artistPage.releases.length && <div className="catalog-empty"><Disc3 size={30} /><h3>Релизы не указаны</h3><p>На этой странице каталога нет альбомов, EP или синглов.</p></div>}
         <Pagination offset={artistPage.offset} count={artistPage.releases.length} hasMore={artistPage.hasMore} canPrevious={Boolean(artistRequest?.previous.length)} busy={Boolean(busy)} previous={artistPrevious} next={artistNext} label="Страницы релизов" />
       </>}
-      {!searchRequest && !busy && <div className="catalog-empty catalog-intro"><div className="catalog-intro-orbit"><Disc3 size={56} strokeWidth={.8} /><Mic2 size={24} /></div><h2>Найдите свою следующую дискографию</h2><p>Введите имя артиста. Откройте подходящую карточку, чтобы увидеть альбомы, EP и синглы. Одноимённых исполнителей можно отличить по стране и описанию.</p></div>}
+      {!searchRequest && !busy && <div className="catalog-empty catalog-intro"><div className="catalog-intro-orbit"><Disc3 size={56} strokeWidth={.8} /><Mic2 size={24} /></div><h2>Найдите артиста</h2><p>Введите имя. В карточке — альбомы, EP и синглы; одноимённых исполнителей помогут различить страна и описание.</p></div>}
       {data && <footer className="catalog-attribution">{sourceButton('https://musicbrainz.org', 'Данные MusicBrainz')}{timestamp && <span>Получены {timestamp}</span>}<span>Каталог пополняет сообщество; полнота и точность могут различаться.</span></footer>}
       </>}
     </>}

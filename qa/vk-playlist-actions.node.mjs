@@ -5,14 +5,32 @@ import vm from 'node:vm';
 const source = await readFile(new URL('../src-tauri/src/vk_playlist_actions.js', import.meta.url), 'utf8');
 const settle = async () => { for (let n = 0; n < 15; n++) await new Promise(resolve => setImmediate(resolve)); };
 const input = (operation, extra = {}) => ({ operation, playlistId: 'vk-playlist-42-3', title: 'Night mix', description: 'After hours', trackIds: [], ...extra });
-function fixture({ defer = false, rejectReadback = false, missingModule = false } = {}) {
+function fixture({ defer = false, rejectReadback = false, missingModule = false, moduleProfile = 'legacy' } = {}) {
   const calls = [], timers = new Map(); let nextTimer = 0, release;
   let metadata = { owner_id: 42, id: 3, title: 'Old title', description: 'Old description' }, ids = ['42_1', '42_2'];
   const raws = [{ id: 1, ownerId: 42, accessKey: 'private-key' }, { id: 2, ownerId: 42 }];
   const repository = { authService: { ensureUserId: () => 42 }, async audioCreatePlaylist(args) { calls.push({ method: 'create', args }); metadata = { owner_id: 42, id: 5, title: args.title, description: args.description }; return metadata; }, async audioEditPlaylist(args) { calls.push({ method: 'edit', args }); metadata = { ...metadata, title: args.title, ...(args.description !== undefined ? { description: args.description } : {}) }; } };
   const api = { async getPlaylistById() { return metadata; }, async getIdsBySource() { return { audios: ids.map(audio_id => ({ audio_id })) }; }, async deletePlaylist(args) { calls.push({ method: 'delete', args }); }, async addToPlaylist(args) { calls.push({ method: 'add', args }); return [{ audio_id: 88 }]; }, async removeFromPlaylist(args) { calls.push({ method: 'remove', args }); } };
-  const exports = { 217528: { ensureDIRootWebContainer: () => ({ resolve: token => token === 'repo' ? repository : api }) }, 65615: { AudioRepository: 'repo' }, 518943: { AudioApi: 'api' }, 640547: { audioTupleToAudioObject: raw => raw } };
-  const require = key => exports[key]; require.m = missingModule ? {} : Object.fromEntries(Object.keys(exports).map(key => [key, true]));
+  const moduleIds = {
+    legacy: { root: 217528, repo: 65615, api: 518943, tuple: 640547 },
+    current: { root: 942698, repo: 25815, api: 848973, tuple: 975829 },
+    rotated: { root: 910001, repo: 910002, api: 910003, tuple: 910004 },
+    collision: { root: 910011, repo: 910012, api: 910013, tuple: 910014 },
+  }[moduleProfile];
+  const exports = {
+    [moduleIds.root]: { ensureDIRootWebContainer: () => ({ resolve: token => token === 'repo' ? repository : api }) },
+    [moduleIds.repo]: { AudioRepository: 'repo' },
+    [moduleIds.api]: { AudioApi: 'api' },
+    [moduleIds.tuple]: { audioTupleToAudioObject: raw => raw },
+  };
+  const sources = {
+    [moduleIds.root]: 'function ensureDIRootWebContainer(){}',
+    [moduleIds.repo]: 'class AudioRepository {}',
+    [moduleIds.api]: 'class AudioApi {}',
+    [moduleIds.tuple]: 'function audioTupleToAudioObject(x){return x}',
+  };
+  if (moduleProfile === 'collision') Object.assign(sources, { 217528: 'function unrelated(){}', 65615: 'class OtherRepository {}', 518943: 'class OtherApi {}', 640547: 'function otherTuple(){}' });
+  const require = key => exports[key]; require.m = missingModule ? {} : sources;
   const w = { vk: { id: 42 }, webpackChunkvkweb: [], __PULSE_VK_WEB__: { async playlistAction(_input, _owner, perform) { if (defer) await new Promise(resolve => { release = resolve; }); const result = await perform(raws); if (rejectReadback) throw Error('playlist_not_verified'); return result; } } }; w.top = w;
   w.webpackChunkvkweb.push = value => value[2](require);
   vm.runInContext(source, vm.createContext({ window: w, location: { origin: 'https://vk.com' }, setTimeout(fn, delay) { const id = ++nextTimer; timers.set(id, { fn, delay }); return id; }, clearTimeout(id) { timers.delete(id); } }));
@@ -49,4 +67,15 @@ test('parallel clicks and cancellation cannot produce delayed writes', async () 
 test('account changes or missing page services fail before a cloud write', async () => {
   const f = fixture({ defer: true }); f.api.start('r', input('create'), 42); await settle(); f.w.vk.id = 43; f.release(); await settle(); assert.equal(f.calls.length, 0); assert.notEqual(f.api.read('r', 42).verified, true);
   const g = fixture({ missingModule: true }); g.api.start('r', input('create'), 42); await settle(); assert.equal(g.calls.length, 0); assert.match(g.api.read('r', 42).error, /изменил интерфейс/);
+});
+test('playlist services resolve current, renamed and colliding VK webpack modules', async () => {
+  for (const moduleProfile of ['current', 'rotated', 'collision']) {
+    const f = fixture({ moduleProfile });
+    f.api.start('r', input('create'), 42);
+    await settle();
+    const receipt = f.api.read('r', 42);
+    assert.equal(receipt.verified, true, moduleProfile);
+    assert.equal(receipt.playlistId, 5, moduleProfile);
+    assert.equal(f.calls.length, 1, moduleProfile);
+  }
 });

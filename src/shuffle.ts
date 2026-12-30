@@ -5,6 +5,13 @@ export function canAttemptPlayback(track: Track, settings: Pick<AppSettings, 'pr
   return track.available || track.source === 'vk' && settings.preferSoundCloud
 }
 
+export function isOwnLibraryTrack(track: Track): boolean {
+  return track.source === 'local'
+    || track.source === 'vk' && track.remote?.inLibrary !== false
+    || track.source === 'soundcloud' && track.soundcloud?.inLibrary === true
+    || track.source === 'yandex' && track.yandex?.inLibrary === true
+}
+
 /** One permutation of the complete input, independent of pagination or dates. */
 export function shuffleIds(ids: readonly string[], random: () => number = Math.random): string[] {
   const result = [...new Set(ids)]
@@ -17,7 +24,7 @@ export function shuffleIds(ids: readonly string[], random: () => number = Math.r
 }
 
 export function ownMusicIds(tracks: readonly Track[], settings?: Pick<AppSettings, 'preferSoundCloud'>): string[] {
-  return [...new Set(tracks.filter(track => canAttemptPlayback(track, settings) && (track.source === 'local' || track.remote?.inLibrary !== false)).map(track => track.id))]
+  return [...new Set(tracks.filter(track => canAttemptPlayback(track, settings) && isOwnLibraryTrack(track)).map(track => track.id))]
 }
 
 /** Preserve the chosen collection, including explicit queue edits. Removed rows
@@ -41,4 +48,8 @@ export function nextShuffledCycle(ids: readonly string[], previousId: string | n
     ;[next[0], next[target]] = [next[target], next[0]]
   }
   return next
+}
+export function ownMusicQueue(ids: readonly string[], currentId: string | null): string[] {
+  // Shuffle the local pool. The current track is preserved only if it belongs to that pool.
+  return shuffledQueue(ids, ids.includes(currentId || '') ? currentId : null)
 }

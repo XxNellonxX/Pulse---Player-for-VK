@@ -13,7 +13,7 @@
 .theme-gallery { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
 .theme-option { position: relative; min-width: 0; display: grid; padding: 7px; gap: 11px; border: 1px solid var(--line); border-radius: 13px; text-align: left; background: var(--panel); transition: border-color .15s ease, transform .15s ease; }
 .theme-option:hover { border-color: var(--muted); transform: translateY(-2px); }
-.theme-option.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.theme-option.selected { border-color: var(--accent); box-shadow: none; }
 .theme-option-copy { display: grid; gap: 5px; padding: 0 5px 7px; }
 .theme-option-copy strong { font-size: 12px; font-weight: 600; }
 .theme-option-copy small { color: var(--muted); font-size: 10px; line-height: 1.4; }
@@ -51,3 +51,14 @@
 @media(max-width:1120px) { .theme-gallery { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media(max-width:600px) { .theme-gallery { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; } .theme-preview { height: 90px; } .theme-custom-accent { margin-left: 0; } }
 @media(prefers-reduced-motion:reduce) { .theme-option { transition: none; } .theme-option:hover { transform: none; } }
+
+/* Preview surfaces mirror the material each palette applies to the real workspace. */
+.theme-preview-deepsea { background-image: radial-gradient(ellipse at 82% 12%,color-mix(in srgb,var(--preview-accent) 21%,transparent),transparent 64%); }
+.theme-preview-forest { background-image: radial-gradient(ellipse at 42% 0%,color-mix(in srgb,var(--preview-accent) 18%,transparent),transparent 70%); }
+.theme-preview-desert { background-image: linear-gradient(145deg,#fff8ed55,transparent 62%),radial-gradient(ellipse at 95% 10%,#b77b4524,transparent 60%); }
+.theme-preview-blossom { background-image: radial-gradient(ellipse at 86% 5%,color-mix(in srgb,var(--preview-accent) 20%,transparent),transparent 62%); }
+.theme-preview-midnight { background-image: radial-gradient(ellipse at 90% 8%,color-mix(in srgb,var(--preview-accent) 22%,transparent),transparent 60%); }
+.theme-preview-ember { background-image: radial-gradient(ellipse at 76% 0%,color-mix(in srgb,var(--preview-accent) 24%,transparent),transparent 66%); }
+.theme-preview-retro,.theme-preview-paper { box-shadow: inset 0 0 0 1px #ffffff0a; }
+.theme-preview-cyberpunk .theme-preview-track { border-radius: 2px; }
+.theme-preview-glass { box-shadow: inset 0 1px #ffffff1c,0 10px 24px #07101f22; }

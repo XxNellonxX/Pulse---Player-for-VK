@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../src-tauri/src/vk_artist.js', import.meta.url), 'utf8');
 const id = '6749485843676900230';
-function setup({ accountChange = false, followConfirmed = true, repeatedPage = false, missingHydration = false, wrongHydration = false, repeatArtistPage = false, overlapArtistPage = false, accountChangeOnTracks = false, invalidArtistPage = false, oversizedArtistPage = false, unknownArtistCount = false } = {}) {
+function setup({ accountChange = false, followConfirmed = true, repeatedPage = false, missingHydration = false, wrongHydration = false, repeatArtistPage = false, overlapArtistPage = false, accountChangeOnTracks = false, invalidArtistPage = false, oversizedArtistPage = false, unknownArtistCount = false, moduleIds = 'legacy', missingCatalogModule = false, delayedModules = 0 } = {}) {
   let followed = false, blockCalls = 0, resolveId, fullRequests = 0, catalogCalls = 0, artistTrackCalls = 0, recommendationCalls = 0;
   const registered = [], row = { id: 1, owner_id: -200, artist: 'Daft Punk', title: 'Track', duration: 300, url: 'https://media.example/full.mp3', main_artists: [{ id, name: 'Daft Punk' }], access_key: 'secret' };
   const rawRelease = (n, type = 'single') => ({ id: n, owner_id: -200, title: `Release ${n}`, count: 1, type: 'album', album: { type }, main_artists: [{ id, name: 'Daft Punk' }], plays: 12345, access_key: 'release-secret', photo: { photo_600: 'https://cdn.example/image.jpg' } });
@@ -40,8 +40,32 @@ function setup({ accountChange = false, followConfirmed = true, repeatedPage = f
     },
     getBlockItems: async () => { blockCalls++; return { block: { id: 'block', ...(repeatedPage ? { next_from: 'page2' } : {}) }, playlists: [rawRelease(2)] } },
   };
-  const runtime = index => index === 217528 ? { ensureDIRootWebContainer: () => ({ resolve: token => token === 'audio' ? audio : catalog }) } : index === 518943 ? { AudioApi: 'audio' } : { CatalogApi: 'catalog' };
-  runtime.m = { 217528: true, 518943: true, 751716: true };
+  audio.apiClient = { request: async (method, params) => {
+    const [namespace, name] = String(method).split('.');
+    const service = namespace === 'audio' ? audio : namespace === 'catalog' ? catalog : null;
+    if (!service || typeof service[name] !== 'function') throw Error(`missing ${method}`);
+    return service[name](params);
+  } };
+  const ids = {
+    legacy: { root: 217528, audio: 518943, catalog: 751716 },
+    current: { root: 942698, audio: 848973, catalog: 662858 },
+    rotated: { root: 920001, audio: 920002, catalog: 920003 },
+    renamed: { root: 930001, audio: 930002, catalog: 930003 },
+  }[moduleIds];
+  const renamedAudio = function MusicAudioService() {}, renamedCatalog = function MusicCatalogService() {};
+  const runtime = index => index === ids.root
+    ? { ensureDIRootWebContainer: () => ({ resolve: token => token === 'audio' || token === renamedAudio ? audio : token === 'catalog' || token === renamedCatalog ? catalog : null }) }
+    : index === ids.audio
+      ? moduleIds === 'renamed' ? { MusicAudioService: renamedAudio } : { AudioApi: 'audio' }
+      : moduleIds === 'renamed' ? { MusicCatalogService: renamedCatalog } : { CatalogApi: 'catalog' };
+  const modules = moduleIds === 'rotated'
+    ? { [ids.root]: 'function ensureDIRootWebContainer(){}', [ids.audio]: 'class AudioApi {}', [ids.catalog]: 'class CatalogApi {}' }
+    : moduleIds === 'renamed'
+      ? { [ids.root]: 'function ensureDIRootWebContainer(){}', [ids.audio]: 'AudioApi getAudiosByArtist getSnippets getById', [ids.catalog]: 'CatalogApi getAudio getAudioArtist getSection getBlockItems' }
+      : { [ids.root]: true, [ids.audio]: true, [ids.catalog]: true };
+  if (missingCatalogModule) delete modules[ids.catalog];
+  runtime.m = {};
+  if (delayedModules) setTimeout(() => { runtime.m = { ...modules }; }, delayedModules); else runtime.m = { ...modules };
   w = { vk: { id: 42 }, webpackChunkvkweb: { push: entry => entry[2](runtime) }, __PULSE_VK_WEB__: { acceptSearch: tuples => { registered.push(...tuples); return tuples.map(t => ({ id: `vk-${t[1]}-${t[0]}`, source: 'vk', title: t[3], artist: t[4], duration: t[5], url: `vk-web://${t[1]}/${t[0]}`, remote: { ownerId: t[1], audioId: t[0], inLibrary: false } })) } } };
   w.top = w;
   const timers = new Set();
@@ -49,7 +73,7 @@ function setup({ accountChange = false, followConfirmed = true, repeatedPage = f
   vm.runInContext(source, context);
   async function request(input) {
     const key = `test-${Math.random()}`; assert.equal(w.__PULSE_VK_ARTISTS__.start(key, input, 42), true);
-    for (let n = 0; n < 30; n++) { await new Promise(r => setImmediate(r)); const receipt = w.__PULSE_VK_ARTISTS__.read(key, 42); if (receipt.complete) return receipt; }
+    for (let n = 0; n < 160; n++) { await new Promise(r => setTimeout(r, 25)); const receipt = w.__PULSE_VK_ARTISTS__.read(key, 42); if (receipt.complete) return receipt; }
     throw Error('Fixture timed out');
   }
   return { request, registered, window: w, stats: () => ({ resolveId, blockCalls, fullRequests, catalogCalls, artistTrackCalls, recommendationCalls }), cleanup: () => { for (const t of timers) clearTimeout(t) } };
@@ -87,4 +111,10 @@ await test('account switch during full artist page exports no audio', {accountCh
 await test('invalid full artist identities fail before registering audio', {invalidArtistPage:true}, async f => { const result=await f.request({action:'artist-tracks',artistId:id}); assert.match(result.error,/не подтвердил список/); assert.equal(f.registered.length,0); });
 await test('oversized full artist pages do not silently truncate', {oversizedArtistPage:true}, async f => { const result=await f.request({action:'artist-tracks',artistId:id}); assert.match(result.error,/не подтвердил список/); assert.equal(f.registered.length,0); });
 await test('VK recommendations are authentic API results, deduplicated and source-private', {}, async f => { const result=await f.request({action:'recommendations'}); assert.equal(result.error,undefined); assert.equal(result.result.tracks.length,2); assert.equal(f.stats().recommendationCalls,1); assert.equal(f.stats().artistTrackCalls,0); assert.equal(/secret|\.mp3|access_key/.test(JSON.stringify(result.result)),false); });
+await test('artist catalog resolves current and rotated VK webpack module ids', {moduleIds:'current'}, async f => { const r = await f.request({action:'resolve',query:'Daft Punk'}); assert.equal(r.error,undefined); assert.equal(r.result.artists[0].id,id); });
+await test('artist catalog discovers renamed VK webpack modules by exported service name', {moduleIds:'rotated'}, async f => { const r = await f.request({action:'artist',artistId:id}); assert.equal(r.error,undefined); assert.equal(r.result.artist.id,id); assert.equal(f.stats().catalogCalls,1); });
+await test('snippets do not depend on CatalogApi being present', {missingCatalogModule:true}, async f => { const r = await f.request({action:'snippets'}); assert.equal(r.error,undefined); assert.equal(r.result.tracks.length,1); assert.equal(f.stats().fullRequests,1); });
+await test('artist card reuses the session API client when CatalogApi module is absent', {missingCatalogModule:true}, async f => { const r = await f.request({action:'artist',artistId:id}); assert.equal(r.error,undefined); assert.equal(r.result.artist.id,id); assert.equal(r.result.artist.tracks.length,1); assert.equal(f.stats().catalogCalls,1); });
+await test('artist services are discovered by method shape when both export names change', {moduleIds:'renamed'}, async f => { const r = await f.request({action:'artist',artistId:id}); assert.equal(r.error,undefined); assert.equal(r.result.artist.id,id); assert.equal(f.stats().catalogCalls,1); });
+await test('artist services wait for late-loaded VK webpack modules before failing', {delayedModules:350}, async f => { const r = await f.request({action:'snippets'}); assert.equal(r.error,undefined); assert.equal(r.result.tracks.length,1); });
 console.log(`${count} artist adapter checks passed`);

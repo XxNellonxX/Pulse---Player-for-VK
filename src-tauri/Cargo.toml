@@ -1,6 +1,6 @@
 [package]
 name = "vk-player"
-version = "0.5.3"
+version = "1.0.0"
 description = "VK Player desktop"
 edition = "2021"
 rust-version = "1.77.2"
@@ -11,6 +11,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+sha2 = "0.10"
+hex = "0.4"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
@@ -27,14 +29,20 @@ rand = "0.8"
 url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "socks"] }
 tokio = { version = "1", features = ["net", "io-util", "time", "sync", "rt", "process"] }
-keyring = { version = "3", features = ["windows-native", "apple-native"] }
-rfd = "0.15"
 whatlang = "0.16"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = "0.15"
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-fs = "2.8.0"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 windows-core = "0.62.2"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }

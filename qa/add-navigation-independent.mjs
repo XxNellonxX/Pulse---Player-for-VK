@@ -65,7 +65,7 @@ try{
   });
   await run('add in flight rejects repeated actions and old-account confirmation',async page=>{
     await page.evaluate(()=>window.__mode='pending');await search(page);await page.getByRole('button',{name:'Добавить в мою музыку VK',exact:true}).click();
-    await page.getByRole('button',{name:'Сохраняем в VK',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Сохраняем трек',exact:true}).waitFor();
     await page.evaluate(()=>{window.__status={...window.__status,user:{id:99,name:'New QA account'}};for(const listener of window.__updates)listener({status:window.__status,clearRemote:true,complete:false,tracks:[],playlists:[]});window.__mode='success';window.__resolve();});
     await page.waitForTimeout(80);await page.locator('.main-nav').getByRole('button',{name:'Моя музыка',exact:true}).click();
     assert.equal(await page.locator('.track-row').filter({hasText:'Search song'}).count(),0);

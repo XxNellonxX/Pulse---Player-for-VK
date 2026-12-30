@@ -1,0 +1,26 @@
+.pulse-menu {
+  --menu-bg: color-mix(in srgb, var(--panel-2) 64%, var(--bg));
+  position: fixed; z-index: 90; width: max-content; min-width: 226px; max-width: min(310px, calc(100vw - 20px));
+  display: grid; gap: 2px; padding: 7px; border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-radius: 15px;
+  background: var(--menu-bg);
+  background-image: linear-gradient(140deg, #ffffff08, transparent);
+  box-shadow: 0 24px 65px #00000065, 0 3px 12px #00000038, inset 0 1px #ffffff12;
+  color: var(--text); isolation: isolate; animation: pulse-menu-in 150ms cubic-bezier(.2,.8,.2,1) both;
+}
+.pulse-menu[hidden] { display: none; }
+.pulse-menu > div { display: contents; }
+.pulse-menu > div > button, .pulse-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 8px 10px; border-radius: 9px; background: transparent; color: var(--text); text-align: left; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.pulse-menu > div > button:hover:not(:disabled), .pulse-menu > div > button:focus-visible, .pulse-menu-item:hover, .pulse-menu-item:focus-visible { outline: none; background: color-mix(in srgb, var(--text) 9%, transparent); }
+.pulse-menu > div > button > svg, .pulse-menu-item > svg { flex: none; color: var(--muted); }
+.pulse-menu-item kbd { margin-left: auto; padding: 0; border: 0; background: transparent; font: inherit; font-size: 10px; color: var(--subtle); }
+.pulse-menu > div > button .pulse-menu-label { flex: 1; line-height: 1.35; }
+.pulse-menu > div > button kbd { padding: 0; border: 0; background: transparent; font-family: inherit; font-size: 10px; color: var(--subtle); }
+.pulse-menu > div > button:disabled { opacity: .42; cursor: default; }
+.pulse-menu > div > button.is-danger { color: var(--danger); }
+.pulse-menu > div > button.is-danger svg { color: currentColor; }
+.pulse-menu > div > button.is-checked .pulse-menu-check { margin-left: auto; color: var(--accent); }
+.pulse-menu-divider { height: 1px; margin: 4px 6px; background: var(--line-soft); }
+@keyframes pulse-menu-in { from { opacity: 0; transform: translateY(-4px) scale(.975); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.reduced-motion .pulse-menu, .pulse-menu.reduced { animation: none; }
+@media (prefers-reduced-motion: reduce) { .pulse-menu { animation: none; } }
+.pulse-menu button:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent); }

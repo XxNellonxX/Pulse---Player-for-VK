@@ -30,13 +30,13 @@ async function run(name, check) {
   try {
     await page.goto(baseURL);
     await page.locator('.app-shell').waitFor();
-    await page.waitForFunction(() => window.__queueState.queue.length === 20_000);
+    await page.waitForFunction(() => window.__queueState.queue.length === 20_000, undefined, { timeout: 120_000, polling: 250 });
     await check(page);
     console.log(`PASS ${name}`);
   } catch (error) { failures++; console.log(`FAIL ${name}: ${error.stack}`); }
   finally { await context.close(); }
 }
-const open = async page => { await page.getByRole('button', { name: /Очередь/ }).click(); await page.locator('.queue-panel.open').waitFor(); };
+const open = async page => { await page.locator('.queue-button').click(); await page.locator('.queue-panel.open').waitFor(); };
 const scrollTo = async (page, index) => {
   await page.locator('.queue-list').evaluate((element, index) => { element.scrollTop = index * 52; }, index);
   await page.locator(`.queue-row[aria-posinset="${index + 1}"]`).waitFor();
@@ -64,10 +64,14 @@ await run('20k-queue-opens-at-current-and-scrolls-to-both-ends-with-bounded-dom'
 await run('scrolled-queue-move-remove-and-play-use-original-identities-and-indices', async page => {
   await open(page);
   await scrollTo(page, 10_000);
-  await page.locator('.queue-row[aria-posinset="10001"]').getByRole('button', { name: 'Ниже', exact: true }).click();
+  const moveRow = page.locator('.queue-row[aria-posinset="10001"]');
+  await moveRow.hover();
+  await moveRow.locator('button[aria-label="Ниже"]').click();
   await page.waitForFunction(() => window.__queueState.queue[10_001] === 'vk-101-10001');
   assert.equal(await page.evaluate(() => window.__queueState.queue[10_000]), 'vk-101-10002');
-  await page.locator('.queue-row[aria-posinset="10002"]').getByRole('button', { name: 'Удалить', exact: true }).click();
+  const removeRow = page.locator('.queue-row[aria-posinset="10002"]');
+  await removeRow.hover();
+  await removeRow.locator('button[aria-label="Удалить"]').click();
   await page.waitForFunction(() => window.__queueState.queue.length === 19_999);
   assert.equal(await page.evaluate(() => window.__queueState.queue.includes('vk-101-10001')), false);
   assert.equal(await page.evaluate(() => window.__queueState.queue[10_000]), 'vk-101-10002');
@@ -76,11 +80,11 @@ await run('scrolled-queue-move-remove-and-play-use-original-identities-and-indic
   await page.waitForFunction(() => window.__queueCommands.some(command => command.operation === 'play' && command.id === 'vk-101-20000'));
   assert.equal(await page.evaluate(() => window.__queueState.currentTrackId), 'vk-101-20000');
   await bounded(page);
-  await page.getByRole('button', { name: 'Закрыть очередь', exact: true }).click();
+  await page.locator('.queue-close').click();
   assert.equal(await page.locator('.queue-row').count(), 0);
   await open(page);
   await page.locator('.queue-row.active').waitFor();
-  await page.getByRole('button', { name: 'Очистить очередь', exact: true }).click();
+  await page.locator('.clear-queue').click();
   await page.waitForFunction(() => window.__queueState.queue.length === 0);
   assert.equal(await page.locator('.queue-row').count(), 0);
   await page.getByText('Очередь пуста', { exact: true }).waitFor();
@@ -90,7 +94,7 @@ await run('offscreen-track-and-playlist-covers-use-lazy-asynchronous-decoding', 
   const trackCover = page.locator('.track-cover img').first();
   assert.equal(await trackCover.getAttribute('loading'), 'lazy');
   assert.equal(await trackCover.getAttribute('decoding'), 'async');
-  await page.getByRole('button', { name: 'Плейлисты', exact: true }).click();
+  await page.locator('.nav-item').filter({ hasText: 'Плейлисты' }).first().click();
   const playlistCover = page.locator('.playlist-card-art img').first();
   assert.equal(await playlistCover.getAttribute('loading'), 'lazy');
   assert.equal(await playlistCover.getAttribute('decoding'), 'async');

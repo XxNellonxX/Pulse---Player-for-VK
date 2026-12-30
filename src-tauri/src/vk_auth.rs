@@ -6,7 +6,7 @@
 //! code to the exchange routine.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use keyring::Entry;
+use crate::credential_store::{Entry, Error as StoreError};
 use rand::{rngs::OsRng, RngCore};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -238,7 +238,7 @@ impl VkAuthManager {
                 status.scope = token.scope;
                 Ok(())
             }
-            Err(keyring::Error::NoEntry) => Ok(()),
+            Err(StoreError::NoEntry) => Ok(()),
             Err(_) => Err(VkAuthError::new(
                 "storage_unavailable",
                 "Не удалось прочитать защищённую сессию VK ID.",
@@ -290,7 +290,7 @@ impl VkAuthManager {
 
     fn remove_saved(&self) -> Result<(), VkAuthError> {
         match self.entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(StoreError::NoEntry) => Ok(()),
             Err(_) => Err(VkAuthError::new(
                 "storage_failed",
                 "Не удалось удалить локальную сессию VK ID. Повторите выход.",

@@ -48,17 +48,20 @@ async function run(name, options, action) {
         getAttribute(name){return name==='src'?this.src:null;}removeAttribute(name){if(name==='src')this.src='';}
         load(){} play(){this.plays++;this.paused=false;this.dispatchEvent(new Event('playing'));return Promise.resolve();}pause(){this.paused=true;this.dispatchEvent(new Event('pause'));}
       };
-      const track=id=>({id,title:'Song '+id,artist:'Artist',album:'',duration:180,source:'vk',url:'vk-web://42/'+id,addedAt:1,available:true,artistCard:'absent',remote:{ownerId:42,audioId:id==='a'?7:8,inLibrary:true}});
+      const track=id=>({id,title:'Song '+id,artist:'Artist',album:'',duration:180,source:'vk',url:'vk-web://42/'+id,addedAt:1,available:true,artistCard:options.catalogLinked?'present':'absent',remote:{ownerId:42,audioId:id==='a'?7:8,inLibrary:true}});
       let resolveSequence=0;
       window.desktop={
-        resolveVkTrack:async id=>track(id),soundCloudBinding:async id=>({id:'sc-'+id,title:'Song '+id,artist:'Artist',duration:180,streamable:true}),soundCloudStatus:async()=>({configured:options.configured!==false,managed:options.managed===true,proxy:false,message:''}),
-        resolveSoundCloud(id){const number=++resolveSequence;window.__resolveCalls.push({id,number});if(options.failFirstResolve&&number===1)return Promise.reject(Error('synthetic-provider-unavailable'));const result={url:location.origin+'/__relay/session-'+number+'/0',title:'Song '+id,sourceId:'sc-'+id};return options.holdFirstResolve&&number===1||options.holdSecondResolve&&number===2?new Promise(resolve=>window.__gates.push(()=>resolve(result))):Promise.resolve(result);},
+        resolveVkTrack:async id=>track(id),soundCloudBinding:async id=>options.noBinding?null:({id:'sc-'+id,title:'Song '+id,artist:'Artist',duration:180,streamable:true}),soundCloudStatus:async()=>({configured:options.configured!==false,managed:options.managed===true,proxy:false,message:''}),
+        resolveSoundCloud(id){const number=++resolveSequence;window.__resolveCalls.push({id,number});if(options.failFirstResolve&&number===1)return Promise.reject(Error('synthetic-provider-unavailable'));const result={url:location.origin+'/__relay/session-'+number+'/0',title:'Song '+id,sourceId:'sc-'+id,format:'hls'};return options.holdFirstResolve&&number===1||options.holdSecondResolve&&number===2?new Promise(resolve=>window.__gates.push(()=>resolve(result))):Promise.resolve(result);},
         releaseSoundCloud:async url=>{window.__releases.push(url);if(options.releaseFails)throw Error('synthetic-release-failure');},vkWebControl:async command=>{window.__controls.push(command);return{accepted:true};},onVkPlayback:fn=>{window.__listeners.add(fn);return()=>window.__listeners.delete(fn);},
       };
+      if(options.noResolveBridge)delete window.desktop.resolveSoundCloud;
       window.__emit=patch=>{for(const listener of window.__listeners)listener({id:'a',requestedId:'a',playing:false,buffering:false,position:0,duration:180,ended:false,...patch});};
       const [react,dom,{usePlayback}]=await Promise.all([import('/node_modules/.vite/deps/react.js'),import('/node_modules/.vite/deps/react-dom_client.js'),import('/src/usePlayback.ts')]);
       const {createElement,useState}=react.default||react,{createRoot}=dom.default||dom;
-      const initial={version:1,tracks:[track('a'),track('b')],playlists:[],history:[],queue:['a','b'],currentTrackId:null,position:0,settings:{theme:'dark',style:'minimal',accent:'#bdff62',density:'comfortable',textScale:1,reducedMotion:false,volume:0,repeat:'off',shuffle:false,closeToTray:false,autoplay:false,autoSkip:options.autoSkip===true,equalizer:{enabled:false,preset:'flat',preamp:0,bands:Array(10).fill(0)},preferSoundCloud:true,preferExplicit:true}};
+      // Keep the obsolete flag true: an existing profile must still use the
+      // ordinary route after rollback without requiring a settings reset.
+      const initial={version:1,tracks:[track('a'),track('b')],playlists:[],history:[],queue:['a','b'],currentTrackId:null,position:0,settings:{theme:'dark',style:'minimal',accent:'#bdff62',density:'comfortable',textScale:1,reducedMotion:false,volume:0,repeat:'off',shuffle:false,closeToTray:false,autoplay:false,autoSkip:options.autoSkip===true,equalizer:{enabled:false,preset:'flat',preamp:0,bands:Array(10).fill(0)},preferSoundCloud:options.preferSoundCloud!==false,preferExplicit:true}};
       function Harness(){const[state,setState]=useState(initial);window.__state=state;window.__setState=setState;window.__playback=usePlayback(state,setState);return createElement('span',null,state.currentTrackId||'empty');}
       createRoot(document.getElementById('root')).render(createElement(Harness));
     }, options);
@@ -305,12 +308,16 @@ try {
     await page.evaluate(()=>window.__playback.toggle());await advance(page,30000);
     assert.equal(await page.evaluate(()=>window.__controls.some(item=>item.operation==='play')),false);assert.equal(await page.evaluate(()=>window.__audios.some(item=>!item.paused)),false);assert.equal(await page.evaluate(()=>window.__state.currentTrackId),'a');
   });
-  await run('late slow VPS resolution cannot replace the one renewed source or start a second sound',{managed:true,fastTimers:true,holdFirstResolve:true},async page=>{
+  await run('late slow SoundCloud grant cannot replace the direct VK fallback or start a second sound',{managed:true,fastTimers:true,holdFirstResolve:true},async page=>{
     await page.evaluate(()=>window.__playback.playTrack('a'));await page.waitForFunction(()=>window.__gates.length===1);await advance(page,6200);
-    await page.waitForFunction(()=>window.__resolveCalls.length===2&&window.__playback.playing);await page.evaluate(()=>window.__gates.shift()());await page.waitForTimeout(40);
-    assert.equal(await page.evaluate(()=>window.__engines.length),1);assert.equal(await page.evaluate(()=>window.__releases.some(url=>url.endsWith('/session-1/0'))),true);assert.equal(await page.evaluate(()=>window.__playback.sourceLabel),'SoundCloud');
-    assert.deepEqual(await page.evaluate(()=>window.__controls.filter(item=>item.operation==='play').map(item=>item.id)),[]);
-    assert.equal(await page.evaluate(()=>window.__audios.filter(item=>!item.paused).length),1);assert.match(await page.evaluate(()=>window.__engines.at(-1).url),/session-2\/0$/);
+    await page.waitForFunction(()=>window.__controls.some(item=>item.operation==='play'));
+    await page.evaluate(()=>window.__gates.shift()());await page.waitForTimeout(40);
+    assert.equal(await page.evaluate(()=>window.__resolveCalls.length),1,'A slow grant must not trigger an unbounded second provider attempt');
+    assert.equal(await page.evaluate(()=>window.__engines.length),0,'The late SoundCloud grant must never install media after the VK fallback');
+    assert.equal(await page.evaluate(()=>window.__releases.some(url=>url.endsWith('/session-1/0'))),true);
+    assert.equal(await page.evaluate(()=>window.__playback.sourceLabel),'VK');
+    assert.deepEqual(await page.evaluate(()=>window.__controls.filter(item=>item.operation==='play').map(item=>item.id)),['a']);
+    assert.equal(await page.evaluate(()=>window.__audios.filter(item=>!item.paused).length),0);
   });
   await run('the next selection retries VPS after a track-specific direct fallback',{managed:true,holdMedia:true,fastTimers:true},async page=>{
     await start(page);await advance(page,6200);await page.waitForFunction(()=>window.__engines.length===2);await advance(page,6200);await page.waitForFunction(()=>window.__controls.some(item=>item.operation==='play'));
@@ -388,5 +395,29 @@ try {
     assert.equal(await page.evaluate(() => window.__state.currentTrackId),'d');
     assert.equal(await page.evaluate(() => window.__audios.some(audio=>!audio.paused)),false);
   });
-  console.log(JSON.stringify({summary:results}));if(results.some(r=>!r.ok))process.exitCode=1;
+  for(const [name,options] of [
+    ['missing credentials',{configured:false}],
+    ['missing native SoundCloud bridge',{noResolveBridge:true}],
+    ['disabled SoundCloud preference',{preferSoundCloud:false}],
+    ['healthy linked catalog recording',{noBinding:true,catalogLinked:true}],
+  ]){
+    await run('rollback legacy true edition flag permits VK with '+name,{autoSkip:true,...options},async page=>{
+      await page.evaluate(()=>window.__playback.playTrack('a'));
+      await page.waitForFunction(()=>window.__controls.some(command=>command.operation==='play'&&command.id==='a'));
+      await page.evaluate(()=>window.__emit({playing:true,position:5,network:'ready'}));
+      await page.waitForFunction(()=>window.__playback.playing);
+      assert.equal(await page.evaluate(()=>window.__state.currentTrackId),'a');
+      assert.equal(await page.evaluate(()=>window.__playback.error),'');
+      assert.equal(await page.evaluate(()=>window.__playback.sourceLabel),'VK');
+      assert.equal(await page.evaluate(()=>window.__resolveCalls.length),0);
+    });
+  }
+  await run('rollback ordinary unrated SoundCloud audio plays despite legacy true edition flag',{autoSkip:true},async page=>{
+    await start(page);await page.waitForFunction(()=>window.__playback.playing);
+    assert.equal(await page.evaluate(()=>window.__state.currentTrackId),'a');
+    assert.equal(await page.evaluate(()=>window.__playback.error),'');
+    assert.equal(await page.evaluate(()=>window.__audios.filter(audio=>!audio.paused).length),1);
+    assert.deepEqual(await page.evaluate(()=>window.__controls.filter(command=>command.operation==='play'||command.operation==='resume')),[]);
+  });
+  console.log(JSON.stringify({total:results.length,passed:results.filter(row=>row.ok).length,summary:results}));if(results.some(r=>!r.ok))process.exitCode=1;
 } finally {await browser.close();}

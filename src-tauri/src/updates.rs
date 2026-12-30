@@ -121,6 +121,8 @@ fn info(value: &Value, current: &str, os: &str, arch: &str) -> UpdateInfo {
         Some("_aarch64.dmg")
     } else if os == "macos" && arch == "x86_64" {
         Some("_x64.dmg")
+    } else if os == "android" && arch == "aarch64" {
+        Some("_aarch64.apk")
     } else {
         None
     };
@@ -271,8 +273,28 @@ mod tests {
             let selected = info(&release_051(), "0.4.1", os, arch).download_url.unwrap();
             assert_eq!(selected, format!("{REPO}/releases/download/v0.5.1/VK.Player_0.5.1{suffix}"));
         }
-        for (os, arch) in [("linux", "x86_64"), ("windows", "aarch64"), ("macos", "arm"), ("android", "aarch64")] {
+        for (os, arch) in [("linux", "x86_64"), ("windows", "aarch64"), ("macos", "arm"), ("android", "x86_64")] {
             assert!(info(&release_051(), "0.4.1", os, arch).download_url.is_none());
+        }
+    }
+    #[test]
+    fn stable_100_offers_the_arm64_apk_only_to_android() {
+        let base = format!("{REPO}/releases/download/v1.0.0/");
+        let release = json!({"tag_name":"v1.0.0","draft":false,"prerelease":false,"html_url":format!("{REPO}/releases/tag/v1.0.0"),"assets":[
+            {"name":"VK.Player_1.0.0_x64-setup.exe","browser_download_url":format!("{base}VK.Player_1.0.0_x64-setup.exe")},
+            {"name":"VK.Player_1.0.0_aarch64.dmg","browser_download_url":format!("{base}VK.Player_1.0.0_aarch64.dmg")},
+            {"name":"VK.Player_1.0.0_x64.dmg","browser_download_url":format!("{base}VK.Player_1.0.0_x64.dmg")},
+            {"name":"VK.Player_1.0.0_aarch64.apk","browser_download_url":format!("{base}VK.Player_1.0.0_aarch64.apk")}
+        ]});
+        let android = info(&release, "0.5.3", "android", "aarch64");
+        assert!(android.available);
+        let expected = format!("{base}VK.Player_1.0.0_aarch64.apk");
+        assert_eq!(android.download_url.as_deref(), Some(expected.as_str()));
+        assert!(info(&release, "0.5.3", "android", "x86_64").download_url.is_none());
+        assert!(!info(&release, "1.0.0", "android", "aarch64").available);
+        for (os, arch, suffix) in [("windows", "x86_64", "_x64-setup.exe"), ("macos", "aarch64", "_aarch64.dmg"), ("macos", "x86_64", "_x64.dmg")] {
+            let selected = info(&release, "0.5.3", os, arch).download_url.unwrap();
+            assert_eq!(selected, format!("{base}VK.Player_1.0.0{suffix}"));
         }
     }
     #[test]

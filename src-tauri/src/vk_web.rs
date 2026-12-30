@@ -58,6 +58,7 @@ pub struct WebSession {
     login_window_visible: bool,
     visibility_revision: u64,
     force_full: bool,
+    spectrum_requested: bool,
 }
 
 #[derive(Deserialize)]
@@ -311,6 +312,13 @@ fn plan_visibility(session: &mut WebSession, visibility: WindowVisibility) -> Vi
     }
 }
 
+/// A desktop login window is created hidden and appears only when VK asks for
+/// credentials. Android cannot hide a window: every window is an Activity that
+/// is on screen as soon as it exists, so a login window starts visible there.
+fn login_window_starts_visible(android: bool, policy: WindowPolicy) -> bool {
+    android && policy == WindowPolicy::LoginOnly
+}
+
 fn login_visibility(
     session: &mut WebSession,
     authenticated: bool,
@@ -358,20 +366,13 @@ fn apply_visibility(app: &AppHandle, update: VisibilityUpdate) {
             return;
         };
         match update.visibility {
-            WindowVisibility::Show => {
-                let _ = window.show();
-                let _ = window.set_focus();
+            WindowVisibility::Show => crate::window_present::present(&window),
+            WindowVisibility::Hide { focus_player: true } => {
+                crate::window_present::return_to_player(&window)
             }
-            WindowVisibility::Hide { focus_player } => {
-                let _ = window.hide();
-                if focus_player {
-                    if let Some(player) = handle.get_webview_window("main") {
-                        let _ = player.show();
-                        let _ = player.unminimize();
-                        let _ = player.set_focus();
-                    }
-                }
-            }
+            WindowVisibility::Hide {
+                focus_player: false,
+            } => crate::window_present::hide(&window),
         }
     });
 }
@@ -412,10 +413,22 @@ async fn open_with_policy(
     policy: WindowPolicy,
     refresh: bool,
 ) -> Result<VkStatus, String> {
+    #[cfg(target_os = "android")]
+    if !app.supports_multiple_windows() {
+        return Err("Вход в VK во встроенном окне требует Android 12L или новее. Обновите систему или используйте импорт коллекции по ссылке.".into());
+    }
     let shared = app.state::<AppState>();
     let _opening = shared.vk_web_open_lock.lock().await;
     remember_enabled(&app, true)?;
     if let Some(window) = app.get_webview_window(LABEL) {
+        // Android: an explicit Connect after Back left the login page behind
+        // the player. The page itself says whether the browser session is
+        // already established, so only a real login page must come forward.
+        #[cfg(target_os = "android")]
+        let login_page = policy == WindowPolicy::LoginOnly
+            && window.url().ok().is_some_and(|url| !allowed_origin(&url));
+        #[cfg(not(target_os = "android"))]
+        let login_page = false;
         let (run, visibility, poll_epoch) = {
             let mut session = shared.vk_web.lock().unwrap();
             let was_active = session.active;
@@ -434,6 +447,14 @@ async fn open_with_policy(
                 // A background refresh does not close a page the user chose
                 // to open explicitly for managing their VK collection.
                 None
+            } else if login_page {
+                session.stage = "waiting-login".into();
+                session.message =
+                    "Завершите вход в официальном окне VK. Музыка загрузится автоматически."
+                        .into();
+                session.window_policy = WindowPolicy::LoginOnly;
+                session.login_window_visible = true;
+                Some(plan_visibility(&mut session, WindowVisibility::Show))
             } else if session.stage == "waiting-login" {
                 login_visibility(&mut session, false, true)
             } else {
@@ -460,7 +481,7 @@ async fn open_with_policy(
         session.force_full = refresh;
         session.window_epoch = session.window_epoch.wrapping_add(1);
         session.window_policy = policy;
-        session.login_window_visible = false;
+        session.login_window_visible = login_window_starts_visible(cfg!(target_os = "android"), policy);
         session.visibility_revision = session.visibility_revision.wrapping_add(1);
         session.window_epoch
     };
@@ -490,32 +511,29 @@ async fn open_with_policy(
         .data_store_identifier(profile_store_identifier(&profile_dir(&app)))
         // macOS 14+ supports an explicit native policy for hidden WKWebViews.
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+    #[cfg(target_os = "android")]
+    let builder = builder
+        .activity_name("WebviewActivity")
+        // vk.com redirects a mobile WebView to m.vk.ru, which has no webpack
+        // audio player for the collector below. Ask for the desktop page.
+        .user_agent(crate::DESKTOP_WEB_USER_AGENT);
     let result = builder.on_navigation(crate::allowed_vk)
     .on_page_load(move |window, payload| {
-        let app = window.app_handle();
-        match payload.event() {
-            PageLoadEvent::Started => navigation_started(app, window_epoch, !allowed_origin(payload.url())),
-            PageLoadEvent::Finished => {
-                let shared = app.state::<AppState>();
-                let (run, visibility) = {
-                    let mut session = shared.vk_web.lock().unwrap();
-                    if !session.active || session.window_epoch != window_epoch {
-                        return;
-                    }
-                    let visibility = if !allowed_origin(payload.url()) {
-                        session.stage = "waiting-login".into();
-                        session.message = "Завершите вход в официальном окне VK. Музыка загрузится автоматически.".into();
-                        login_visibility(&mut session, false, true)
-                    } else { None };
-                    (Some(session.run_id.clone()), visibility)
-                };
-                if let Some(visibility) = visibility { apply_visibility(app, visibility); }
-                if let Some(run) = run {
-                    let _ = inject(&window, &run);
-                }
-                emit_update(app, &shared, false);
-            }
+        #[cfg(target_os = "android")]
+        {
+            // Android delivers page callbacks on the Activity UI thread, and
+            // the blocking Tauri calls below (WebView url(), ...) wait for the
+            // event loop, which is waiting for this very thread while it
+            // creates the window. Never block the callback thread: continue on
+            // the async runtime, like every other window operation.
+            let event = payload.event();
+            let url = payload.url().clone();
+            tauri::async_runtime::spawn(async move {
+                page_loaded(window, window_epoch, event, &url);
+            });
         }
+        #[cfg(not(target_os = "android"))]
+        page_loaded(window, window_epoch, payload.event(), payload.url());
     })
     .build();
     if let Err(error) = result {
@@ -530,12 +548,64 @@ async fn open_with_policy(
     Ok(status(&shared))
 }
 
-pub async fn restore_status(app: AppHandle) -> Result<VkStatus, String> {
-    let active = app.state::<AppState>().vk_web.lock().unwrap().active;
-    if !active && should_restore(&app) {
-        return open(app, false).await;
+/// Handles one navigation stage of the VK page. Runs on the async runtime so
+/// that blocking window reads are safe on every platform.
+fn page_loaded(
+    window: WebviewWindow,
+    window_epoch: u64,
+    event: PageLoadEvent,
+    url: &url::Url,
+) {
+    let app = window.app_handle();
+    match event {
+        PageLoadEvent::Started => navigation_started(app, window_epoch, !allowed_origin(url)),
+        PageLoadEvent::Finished => {
+            let shared = app.state::<AppState>();
+            let (run, visibility) = {
+                let mut session = shared.vk_web.lock().unwrap();
+                if !session.active || session.window_epoch != window_epoch {
+                    return;
+                }
+                let visibility = if !allowed_origin(url) {
+                    session.stage = "waiting-login".into();
+                    session.message = "Завершите вход в официальном окне VK. Музыка загрузится автоматически.".into();
+                    login_visibility(&mut session, false, true)
+                } else { None };
+                (Some(session.run_id.clone()), visibility)
+            };
+            if let Some(visibility) = visibility { apply_visibility(app, visibility); }
+            if let Some(run) = run {
+                let _ = inject(&window, &run);
+            }
+            emit_update(app, &shared, false);
+        }
     }
-    Ok(status(&app.state::<AppState>()))
+}
+
+pub async fn restore_status(app: AppHandle) -> Result<VkStatus, String> {
+    #[cfg(target_os = "android")]
+    {
+        // Android has no hidden web window: a window is a full Activity in
+        // front of the player, so restoring the session would cover the
+        // library on every launch. The system WebView keeps the VK cookies,
+        // so the next explicit Connect picks the account up without asking
+        // for credentials again.
+        let mut value = status(&app.state::<AppState>());
+        if value.state == "disconnected" && should_restore(&app) {
+            value.message =
+                "Нажмите «Подключить» — сохранённая сессия VK откроется без повторного входа."
+                    .into();
+        }
+        Ok(value)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let active = app.state::<AppState>().vk_web.lock().unwrap().active;
+        if !active && should_restore(&app) {
+            return open(app, false).await;
+        }
+        Ok(status(&app.state::<AppState>()))
+    }
 }
 
 pub async fn refresh(app: AppHandle) -> Result<Value, String> {
@@ -644,6 +714,7 @@ fn matching_run(session: &WebSession, epoch: u64, generation: u64, run: &str) ->
 }
 
 fn start_poll(app: AppHandle, window_epoch: u64) {
+    start_spectrum_poll(app.clone(), window_epoch);
     tauri::async_runtime::spawn(async move {
         let mut absent = 0u32;
         loop {
@@ -710,6 +781,62 @@ fn start_poll(app: AppHandle, window_epoch: u64) {
                         emit_update(&app, &shared, false);
                     }
                 }
+            }
+        }
+    });
+}
+
+/// While the renderer asks for live audio, sample the Web Audio analyser at
+/// roughly 15 Hz. The regular 500 ms poll carries metadata and transport; this
+/// bounded side channel exists so the rings and lyrics do not step twice a
+/// second. It backs off when the direct graph has nothing to report.
+fn start_spectrum_poll(app: AppHandle, window_epoch: u64) {
+    tauri::async_runtime::spawn(async move {
+        let mut idle = 0u32;
+        loop {
+            let delay = if idle > 8 { 180 } else { 58 };
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            let (requested, generation, run) = {
+                let shared = app.state::<AppState>();
+                let session = shared.vk_web.lock().unwrap();
+                if !session.active || session.window_epoch != window_epoch {
+                    break;
+                }
+                (
+                    session.spectrum_requested,
+                    session.generation,
+                    session.run_id.clone(),
+                )
+            };
+            if !requested {
+                idle = 0;
+                continue;
+            }
+            let Some(window) = app.get_webview_window(LABEL) else {
+                break;
+            };
+            if !window.url().ok().is_some_and(|url| allowed_origin(&url)) {
+                idle = idle.saturating_add(1).min(100);
+                continue;
+            }
+            let script = "(()=>{if(window.top!==window.self||!['https://vk.com','https://vk.ru'].includes(location.origin))return null;const a=window.__PULSE_VK_WEB__;if(!a||typeof a.spectrum!=='function')return null;return a.spectrum();})()".to_string();
+            let Ok(value) = evaluate(&window, script).await else {
+                idle = idle.saturating_add(1).min(100);
+                continue;
+            };
+            let shared = app.state::<AppState>();
+            if !matching_run(
+                &shared.vk_web.lock().unwrap(),
+                window_epoch,
+                generation,
+                &run,
+            ) {
+                continue;
+            }
+            let spectrum = validate_spectrum(Some(&value), &run);
+            if spectrum.is_some() { idle = 0; } else { idle = idle.saturating_add(1).min(100); }
+            if let Some(payload) = spectrum {
+                let _ = app.emit_to("main", "vk:web-spectrum", payload);
             }
         }
     });
@@ -1191,9 +1318,33 @@ fn validate_playback(value: Option<&Value>, run: &str, state: &PersistedState) -
     let network = value.get("network").and_then(Value::as_str)
         .filter(|value| matches!(*value, "idle" | "loading" | "ready" | "stalled" | "offline" | "recovering" | "error"))
         .unwrap_or("idle");
+    let spectrum = value.get("spectrum").and_then(Value::as_array).map(|items| {
+        items.iter().take(48).map(|item| item.as_f64().filter(|sample| sample.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0)).collect::<Vec<_>>()
+    });
     Some(
-        json!({"id":id,"requestedId":requested_id,"playing":id.is_some() && value.get("playing")?.as_bool()?,"buffering":value.get("buffering")?.as_bool()?,"recovering":value.get("recovering").and_then(Value::as_bool).unwrap_or(false),"seeking":value.get("seeking").and_then(Value::as_bool).unwrap_or(false),"advertising":value.get("advertising").and_then(Value::as_bool).unwrap_or(false),"position":position,"duration":duration,"buffered":buffered,"bufferedAhead":buffered_ahead,"network":network,"error":value.get("error").and_then(Value::as_str).map(|error| clean_text(error, 2000)),"ended":value.get("ended")?.as_bool()?,"runId":run,"equalizerEnabled":value.get("equalizerEnabled").and_then(Value::as_bool).unwrap_or(false),"equalizerError":value.get("equalizerError").and_then(Value::as_str).map(|error| clean_text(error, 500))}),
+        json!({"id":id,"requestedId":requested_id,"playing":id.is_some() && value.get("playing")?.as_bool()?,"buffering":value.get("buffering")?.as_bool()?,"recovering":value.get("recovering").and_then(Value::as_bool).unwrap_or(false),"seeking":value.get("seeking").and_then(Value::as_bool).unwrap_or(false),"advertising":value.get("advertising").and_then(Value::as_bool).unwrap_or(false),"position":position,"duration":duration,"buffered":buffered,"bufferedAhead":buffered_ahead,"network":network,"error":value.get("error").and_then(Value::as_str).map(|error| clean_text(error, 2000)),"ended":value.get("ended")?.as_bool()?,"runId":run,"equalizerEnabled":value.get("equalizerEnabled").and_then(Value::as_bool).unwrap_or(false),"equalizerError":value.get("equalizerError").and_then(Value::as_str).map(|error| clean_text(error, 500)),"visualizerActive":value.get("visualizerActive").and_then(Value::as_bool).unwrap_or(false),"visualizerError":value.get("visualizerError").and_then(Value::as_str).map(|error| clean_text(error, 500)),"spectrum":spectrum}),
     )
+}
+
+fn validate_spectrum(value: Option<&Value>, run: &str) -> Option<Value> {
+    let value = value?;
+    if value.get("runId")?.as_str()? != run {
+        return None;
+    }
+    let id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| id.len() <= 200 && id.starts_with("vk-"))?;
+    let spectrum = value.get("spectrum")?.as_array()?;
+    if !(8..=48).contains(&spectrum.len()) {
+        return None;
+    }
+    let samples = spectrum
+        .iter()
+        .take(48)
+        .map(|item| item.as_f64().filter(|sample| sample.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0))
+        .collect::<Vec<_>>();
+    Some(json!({"id": id, "runId": run, "spectrum": samples}))
 }
 
 pub fn valid_web_track(track: &Track) -> bool {
@@ -1214,6 +1365,7 @@ pub async fn vk_web_control(
     position: Option<f64>,
     volume: Option<f64>,
     equalizer: Option<crate::equalizer::EqualizerSettings>,
+    visualizer: Option<bool>,
 ) -> Result<Value, String> {
     if !matches!(
         operation.as_str(),
@@ -1259,7 +1411,7 @@ pub async fn vk_web_control(
         return Err("Завершите вход в VK в официальном окне.".into());
     }
     let request_id = random_id();
-    let request = json!({"operation":operation,"id":id,"position":position,"volume":volume,"equalizer":equalizer,"requestId":request_id,"cachedTrack":cached_track});
+    let request = json!({"operation":operation,"id":id,"position":position,"volume":volume,"equalizer":equalizer,"visualizer":visualizer,"requestId":request_id,"cachedTrack":cached_track});
     // Keep the individual receipt: another volume/seek command can replace
     // lastCommand while a previous play() promise is still resolving.
     let receipt_key = serde_json::to_string(&format!("__PULSE_RECEIPT_{request_id}")).unwrap();
@@ -1295,6 +1447,11 @@ pub async fn vk_web_control(
         }
     }.await;
     let _ = window.eval(format!("delete window[{receipt_key}];"));
+    if outcome.is_ok() && operation == "equalizer" {
+        if let Some(enabled) = visualizer {
+            shared.vk_web.lock().unwrap().spectrum_requested = enabled;
+        }
+    }
     outcome
 }
 
@@ -1314,6 +1471,7 @@ pub async fn disconnect(app: AppHandle) -> Result<VkStatus, String> {
         session.run_committed = false;
         session.synced_at = None;
         session.stage = "disconnected".into();
+        session.spectrum_requested = false;
         session.message = "Аккаунт VK отключён, его музыкальный кэш удалён.".into();
         // Start the next login with a separate profile even if WebView2's
         // asynchronous clear operation fails or is interrupted at shutdown.
@@ -1329,10 +1487,43 @@ pub async fn disconnect(app: AppHandle) -> Result<VkStatus, String> {
         // Best effort cleanup. The rotated profile above is the guarantee
         // that a later Connect cannot silently reuse the disconnected user.
         let _ = window.clear_all_browsing_data();
-        let _ = window.destroy();
+        crate::window_present::clear_login_cookies(&window);
+        crate::window_present::close(&window);
     }
     emit_update(&app, &shared, true);
     Ok(status(&shared))
+}
+
+/// The Activity with the VK page is gone (closed by the system or by
+/// `disconnect`): the session cannot continue without its page.
+#[cfg(target_os = "android")]
+pub fn window_destroyed(app: &AppHandle, shared: &AppState) {
+    let changed = {
+        let mut session = shared.vk_web.lock().unwrap();
+        if !session.active {
+            false
+        } else {
+            session.active = false;
+            session.generation = session.generation.wrapping_add(1);
+            session.window_epoch = session.window_epoch.wrapping_add(1);
+            session.run_id.clear();
+            session.user = None;
+            session.progress = None;
+            session.committed = false;
+            session.run_committed = false;
+            session.synced_at = None;
+            session.spectrum_requested = false;
+            session.login_window_visible = false;
+            session.stage = "disconnected".into();
+            session.message =
+                "Окно VK закрыто. Подключите VK снова, чтобы музыка снова синхронизировалась."
+                    .into();
+            true
+        }
+    };
+    if changed {
+        emit_update(app, shared, true);
+    }
 }
 
 #[cfg(test)]
@@ -1518,6 +1709,13 @@ mod tests {
         assert!(!should_start_poll(false, false), "a run that did not start must not spawn polling");
     }
     #[test]
+    fn android_login_window_is_visible_from_creation_while_desktop_login_stays_hidden() {
+        assert!(login_window_starts_visible(true, WindowPolicy::LoginOnly));
+        assert!(!login_window_starts_visible(true, WindowPolicy::Manual));
+        assert!(!login_window_starts_visible(false, WindowPolicy::LoginOnly));
+        assert!(!login_window_starts_visible(false, WindowPolicy::Manual));
+    }
+    #[test]
     fn refresh_keeps_connected_status_but_reads_full_new_snapshot() {
         let mut session = WebSession {
             active: true,
@@ -1618,5 +1816,41 @@ mod tests {
         assert!(validate_playback(Some(&value), "r", &state).unwrap()["id"].is_null());
         value["position"] = json!(-1);
         assert!(validate_playback(Some(&value), "r", &state).is_none());
+    }
+    #[test]
+    fn playback_spectrum_is_bounded_and_drops_untrusted_samples() {
+        let (tracks, _) =
+            validate_snapshot(&json!({"tracks":[track(1,2)],"playlists":[]})).unwrap();
+        let mut state = crate::defaults();
+        state.tracks = tracks;
+        let mut values = vec![json!(0.4), json!(-3.0), json!(9.0), json!("bad"), json!(null)];
+        values.extend((0..60).map(|index| json!(index as f64 / 100.0)));
+        let value = json!({"runId":"r","id":"vk-1-2","playing":true,"buffering":false,"position":1,"duration":12,"ended":false,"spectrum":values});
+        let checked = validate_playback(Some(&value), "r", &state).unwrap();
+        let spectrum = checked["spectrum"].as_array().unwrap();
+        assert_eq!(spectrum.len(), 48);
+        assert_eq!(spectrum[0], json!(0.4));
+        assert_eq!(spectrum[1], json!(0.0));
+        assert_eq!(spectrum[2], json!(1.0));
+        assert_eq!(spectrum[3], json!(0.0));
+        assert_eq!(spectrum[4], json!(0.0));
+    }
+    #[test]
+    fn fast_spectrum_channel_is_run_scoped_bounded_and_requires_a_vk_track() {
+        let values = json!([0.4, -1, 9, "bad", 0.25, 0.5, 0.75, 1]);
+        let good = json!({"runId":"r","id":"vk-1-2","spectrum":values});
+        let checked = validate_spectrum(Some(&good), "r").unwrap();
+        assert_eq!(checked["id"], "vk-1-2");
+        let spectrum = checked["spectrum"].as_array().unwrap();
+        assert_eq!(spectrum.len(), 8);
+        assert_eq!(spectrum[0], json!(0.4));
+        assert_eq!(spectrum[1], json!(0.0));
+        assert_eq!(spectrum[2], json!(1.0));
+        assert!(validate_spectrum(Some(&good), "old").is_none());
+        let local = json!({"runId":"r","id":"local-1","spectrum":values});
+        assert!(validate_spectrum(Some(&local), "r").is_none());
+        let too_short = json!({"runId":"r","id":"vk-1-2","spectrum":[0.5,0.5]});
+        assert!(validate_spectrum(Some(&too_short), "r").is_none());
+        assert!(validate_spectrum(None, "r").is_none());
     }
 }

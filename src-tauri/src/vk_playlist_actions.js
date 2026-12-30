@@ -6,7 +6,7 @@
   if (w.top !== w || !['https://vk.com', 'https://vk.ru'].includes(location.origin)) return;
   if (w.__PULSE_VK_PLAYLIST_ACTIONS__?.version === 1) return;
   const receipts = new Map();
-  let runtime, active;
+  let runtime, active, resolved;
   const account = () => Number(w.vk?.id) || 0;
   const messages = {
     session_changed: 'Сеанс VK изменился. Проверьте плейлист перед повтором.',
@@ -19,15 +19,61 @@
   };
   const playlistIdentity = id => { const parts = /^vk-playlist-(\d+)-(\d+)$/.exec(id || ''); return parts ? { owner: Number(parts[1]), id: Number(parts[2]) } : null; };
   function valid(entry) { if (entry.cancelled || active !== entry.key || account() !== entry.account) throw new Error('session_changed'); }
+  const runtimeKey = id => /^\d+$/.test(String(id)) && Number.isSafeInteger(Number(id)) ? Number(id) : id;
+  function exportByName(name, knownIds, isValid) {
+    if (typeof runtime !== 'function' || !runtime.m) return null;
+    const tried = new Set();
+    for (const id of knownIds) {
+      if (!Object.prototype.hasOwnProperty.call(runtime.m, id)) continue;
+      const key = runtimeKey(id);
+      tried.add(String(key));
+      try {
+        const value = runtime(key)?.[name];
+        if (isValid(value)) return { id: key, value };
+      } catch { /* Lazy module may not be ready on this route. */ }
+    }
+    let ids;
+    try { ids = Object.keys(runtime.m); } catch { return null; }
+    for (const id of ids) {
+      if (tried.has(String(id))) continue;
+      let source = '';
+      try { source = String(runtime.m[id]); } catch { /* Ignore an unreadable module. */ }
+      if (!source.includes(name)) continue;
+      const key = runtimeKey(id);
+      try {
+        const value = runtime(key)?.[name];
+        if (isValid(value)) return { id: key, value };
+      } catch { /* A lazy module may require a route that is not loaded yet. */ }
+    }
+    return null;
+  }
   function services() {
     if (!runtime) {
       w.webpackChunkvkweb?.push([[`pulse-playlist-${Date.now()}-${Math.random()}`], {}, require => { runtime = require; }]);
     }
-    if (![217528, 65615, 518943, 640547].every(id => runtime?.m?.[id])) throw new Error('website_changed');
-    const container = runtime(217528).ensureDIRootWebContainer?.();
-    const repository = container?.resolve(runtime(65615).AudioRepository);
-    const api = container?.resolve(runtime(518943).AudioApi);
-    const toAudio = runtime(640547).audioTupleToAudioObject;
+    if (typeof runtime !== 'function' || !runtime.m) throw new Error('website_changed');
+    // Prefer the last verified ids, then VK's current known ids, then scan the
+    // loaded module registry by exported service name after webpack renumbers.
+    const find = (name, knownIds, isValid) => {
+      if (resolved && Object.prototype.hasOwnProperty.call(runtime.m, resolved[name])) {
+        try {
+          const id = runtimeKey(resolved[name]);
+          const value = runtime(id)?.[name];
+          if (isValid(value)) return { id, value };
+        } catch { /* The cached module changed or is still lazy. */ }
+      }
+      return exportByName(name, knownIds, isValid);
+    };
+    const root = find('ensureDIRootWebContainer', [942698, 217528], value => typeof value === 'function');
+    const repo = find('AudioRepository', [25815, 65615], value => value != null);
+    const apiModule = find('AudioApi', [848973, 518943], value => value != null);
+    const tuple = find('audioTupleToAudioObject', [975829, 640547], value => typeof value === 'function');
+    if (!root || !repo || !apiModule || !tuple) throw new Error('website_changed');
+    resolved = { ensureDIRootWebContainer: root.id, AudioRepository: repo.id, AudioApi: apiModule.id, audioTupleToAudioObject: tuple.id };
+    const container = root.value();
+    const repository = container?.resolve(repo.value);
+    const api = container?.resolve(apiModule.value);
+    const toAudio = tuple.value;
     if (typeof repository?.audioCreatePlaylist !== 'function' || typeof repository?.audioEditPlaylist !== 'function'
       || !['deletePlaylist', 'getPlaylistById', 'getIdsBySource', 'addToPlaylist', 'removeFromPlaylist'].every(key => typeof api?.[key] === 'function')
       || typeof toAudio !== 'function') throw new Error('website_changed');

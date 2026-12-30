@@ -1,0 +1,50 @@
+/* The page owns a custom slim scrollbar. Native scrolling stays available for
+   wheel, touchpads, keyboard and assistive technology. */
+.app-shell .content-scroll { scrollbar-width: none !important; scrollbar-gutter: auto; }
+.app-shell .content-scroll::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+
+.pulse-scrollbar {
+  position: fixed; right: 0; z-index: 18; width: 18px; height: 0; top: 0;
+  opacity: 0; pointer-events: none; touch-action: none; user-select: none;
+  transition: opacity .22s ease;
+}
+.pulse-scrollbar.is-visible { opacity: 1; pointer-events: auto; }
+.pulse-scrollbar-track {
+  position: absolute; inset: 0; border-radius: 999px;
+  background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--text) 7%, transparent) 7%, color-mix(in srgb, var(--text) 9%, transparent) 50%, color-mix(in srgb, var(--text) 7%, transparent) 93%, transparent 100%);
+  opacity: .55; transition: opacity .2s ease;
+}
+.pulse-scrollbar-track::before {
+  content: ''; position: absolute; top: 4px; bottom: 4px; left: 50%; width: 2px; margin-left: -1px;
+  border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent);
+  transition: width .18s ease, margin .18s ease, background .18s ease;
+}
+.pulse-scrollbar:hover .pulse-scrollbar-track, .pulse-scrollbar.is-dragging .pulse-scrollbar-track, .pulse-scrollbar:focus-visible .pulse-scrollbar-track { opacity: 1; }
+.pulse-scrollbar:hover .pulse-scrollbar-track::before, .pulse-scrollbar.is-dragging .pulse-scrollbar-track::before { width: 8px; margin-left: -4px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+
+.pulse-scrollbar-thumb {
+  position: absolute; top: 0; left: 0; right: 0; margin: 0 auto; width: 4px; min-height: 38px;
+  border-radius: 999px; cursor: grab;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 72%, #fff), var(--accent) 42%, color-mix(in srgb, var(--accent) 70%, var(--bg)));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent), 0 0 12px color-mix(in srgb, var(--accent) 32%, transparent);
+  opacity: .64; will-change: transform, height, width;
+  transition: width .18s cubic-bezier(.2,.8,.2,1), opacity .22s ease, box-shadow .2s ease, margin .18s ease;
+}
+.pulse-scrollbar-thumb::before {
+  content: ''; position: absolute; left: 50%; top: 9px; bottom: 9px; width: 1px; margin-left: -.5px;
+  border-radius: 1px; background: linear-gradient(180deg, transparent, #ffffffa6 35%, #ffffffa6 65%, transparent); opacity: .75;
+}
+.pulse-scrollbar:hover .pulse-scrollbar-thumb, .pulse-scrollbar.is-scrolling .pulse-scrollbar-thumb, .pulse-scrollbar:focus-visible .pulse-scrollbar-thumb, .pulse-scrollbar.is-dragging .pulse-scrollbar-thumb { opacity: 1; width: 7px; margin-left: auto; margin-right: auto; }
+.pulse-scrollbar:hover .pulse-scrollbar-thumb { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent), 0 0 18px color-mix(in srgb, var(--accent) 55%, transparent); }
+.pulse-scrollbar.is-dragging .pulse-scrollbar-thumb { width: 8px; cursor: grabbing; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent), 0 0 24px color-mix(in srgb, var(--accent) 68%, transparent); }
+.pulse-scrollbar:focus-visible { outline: none; }
+.pulse-scrollbar:focus-visible .pulse-scrollbar-thumb { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+@media (prefers-reduced-motion: reduce), (max-width: 900px) {
+  .pulse-scrollbar, .pulse-scrollbar-thumb, .pulse-scrollbar-track, .pulse-scrollbar-track::before { transition: none; }
+}
+@media (max-width: 900px) {
+  .pulse-scrollbar { display: none; }
+  .app-shell .content-scroll { scrollbar-width: thin !important; }
+  .app-shell .content-scroll::-webkit-scrollbar { display: block !important; width: 6px !important; height: 6px !important; }
+}

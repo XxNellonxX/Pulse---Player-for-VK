@@ -1,10 +1,12 @@
 import type { EqualizerSettings } from './equalizer'
 export type EqualizerGraph = {
-  apply(value: EqualizerSettings): void
+  apply(value: EqualizerSettings & { visualizer?: boolean }): void
   prepare(): Promise<void>
   resume(): Promise<void>
   destroy(): void
+  spectrum(count?: number): number[] | null
   readonly active: boolean
+  readonly visualizing: boolean
   readonly connected: boolean
 }
 declare global {

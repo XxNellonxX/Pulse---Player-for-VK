@@ -4,6 +4,7 @@ import type { ServicePlaylistSource } from './shared/serviceImports'
 import { collectionTrackIds, matchImportedEntry, MAX_IMPORTED_COLLECTIONS, MAX_IMPORTED_ENTRIES, normalizeCollections, recordingIndex, type ImportedCollection } from './shared/collectionImports'
 import { normalizeRecordingText } from './shared/sourceMatching'
 import { mergeTracks } from './state'
+import { isOwnLibraryTrack } from './shuffle'
 
 export function useCollectionImport(state: PersistedState, setState: Dispatch<SetStateAction<PersistedState>>, accountId?: number) {
   const latest = useRef(state); latest.current = state
@@ -38,13 +39,13 @@ export function useCollectionImport(state: PersistedState, setState: Dispatch<Se
       const ids = collectionTrackIds(saved), playlistId = `import-${record.id}`
       setState(previous => account.current !== expectedAccount ? previous : ({ ...previous, tracks: tracks.length ? mergeTracks(previous.tracks, tracks) : previous.tracks,
         serviceImports: [...(previous.serviceImports || []).filter(r => r.id !== saved.id), saved],
-        playlists: [...previous.playlists.filter(p => p.id !== playlistId), { id: playlistId, title: `${source.service === 'spotify' ? 'Spotify' : 'Яндекс Музыка'} / ${record.title}`, trackIds: ids, createdAt: prior?.importedAt || saved.importedAt, description: 'Порядок исходной коллекции. Ненайденные записи сохранены в отчёте импорта.' }] }))
+        playlists: [...previous.playlists.filter(p => p.id !== playlistId), { id: playlistId, title: `${source.service === 'spotify' ? 'Spotify' : source.service === 'soundcloud' ? 'SoundCloud' : 'Яндекс Музыка'} / ${record.title}`, trackIds: ids, createdAt: prior?.importedAt || saved.importedAt, description: 'Порядок исходной коллекции. Ненайденные записи сохранены в отчёте импорта.' }] }))
     }
     const discovered = new Map<string, Track>()
     checkpoint.current = () => persist([...discovered.values()])
     persist()
     try {
-      const own = latest.current.tracks.filter(t => t.source === 'local' || t.remote?.inLibrary !== false), index = recordingIndex(own)
+      const own = latest.current.tracks.filter(isOwnLibraryTrack), index = recordingIndex(own)
       const memo = new Map<string, ReturnType<typeof matchImportedEntry>>(); let failures = 0
       let bufferedTracks: Track[] = [], lastCheckpoint = performance.now()
       for (let i = 0; i < record.entries.length && valid(); i++) {
@@ -53,7 +54,17 @@ export function useCollectionImport(state: PersistedState, setState: Dispatch<Se
         if (entry.trackId) continue
         const key = JSON.stringify([entry.title, entry.artists, entry.duration, entry.isrc, entry.explicit])
         let result = memo.get(key) || matchImportedEntry(entry, index.get(normalizeRecordingText(entry.title)) || [])
-        if (!result.track && !memo.has(key) && expectedAccount && window.desktop?.searchVk) {
+        const scQuery = source.service === 'soundcloud' && window.desktop?.artistMusic ? [entry.artists.join(' '), entry.title].join(' ').trim() : ''
+        const losslessSelf = source.sourceId.startsWith('me:tracks:') || source.sourceId.startsWith('me:likes:')
+        if (!result.track && !memo.has(key) && scQuery && !losslessSelf) {
+          try {
+            const page = await window.desktop!.artistMusic!({ action: 'import-search', provider: 'soundcloud', query: scQuery })
+            if (!valid()) break
+            const candidates = (page.tracks || []).map(track => track.id === 'sc-' + entry.sourceId ? { ...track, soundcloud: track.soundcloud ? { ...track.soundcloud, inLibrary: true, searchResult: false } : undefined } : track)
+            result = matchImportedEntry(entry, candidates)
+          } catch { failures++; entry.resolution = 'pending'; entry.message = 'Поиск временно недоступен. Повторите позже.'; persist(bufferedTracks); bufferedTracks = []; if (failures >= 3) throw new Error('Поиск SoundCloud временно недоступен. Импорт остановлен; сохранённый список можно продолжить позже.'); continue }
+        } else if (!result.track && scQuery && losslessSelf) { entry.resolution = 'review'; entry.message = 'Импортировано как список. Нужно проверить соответствие записи.'; continue }
+        if (!result.track && !memo.has(key) && expectedAccount && scQuery === '' && window.desktop?.searchVk) {
           try {
             const candidates = await window.desktop.searchVk(`${entry.artists.join(', ')} ${entry.title}`)
             if (!valid()) break
@@ -62,10 +73,23 @@ export function useCollectionImport(state: PersistedState, setState: Dispatch<Se
             await new Promise(resolve => setTimeout(resolve, 350))
           } catch { failures++; entry.resolution = 'pending'; entry.message = 'Поиск временно недоступен. Повторите позже.'; persist(bufferedTracks); bufferedTracks = []; if (failures >= 3) throw new Error('Поиск VK временно недоступен. Импорт остановлен; сохранённый список можно продолжить позже.'); continue }
         }
+        // VK is the primary source for Yandex and Spotify imports. When it has no exact
+        // match (or is not connected), SoundCloud is searched once as a second source.
+        let soundCloudChecked = false
+        if (!result.track && !memo.has(key) && scQuery === '' && window.desktop?.artistMusic) {
+          soundCloudChecked = true
+          try {
+            const page = await window.desktop.artistMusic({ action: 'import-search', provider: 'soundcloud', query: [entry.artists.join(' '), entry.title].join(' ').trim() })
+            if (!valid()) break
+            const fallback = matchImportedEntry(entry, page.tracks || [])
+            if (fallback.track) result = fallback
+            await new Promise(resolve => setTimeout(resolve, 250))
+          } catch { /* SoundCloud is an optional second source; the VK outcome stays final. */ }
+        }
         if (!valid()) break
         memo.set(key, result)
         entry.trackId = result.track?.id; entry.resolution = result.track ? 'matched' : result.review ? 'review' : expectedAccount ? 'missing' : 'pending'
-        entry.message = result.track ? undefined : result.review ? 'Несколько версий или не хватает данных для точного выбора.' : expectedAccount ? 'Точного совпадения в доступных результатах VK нет.' : 'Подключите VK для поиска доступного источника.'
+        entry.message = result.track ? undefined : result.review ? 'Несколько версий или не хватает данных для точного выбора.' : expectedAccount ? 'Точного совпадения в доступных результатах VK и SoundCloud нет.' : soundCloudChecked ? 'В SoundCloud точного совпадения нет. Подключите VK, чтобы искать полные версии.' : 'Подключите VK для поиска доступного источника.'
         if (result.track && !knownIds.has(result.track.id)) { bufferedTracks.push(result.track); discovered.set(result.track.id, result.track); knownIds.add(result.track.id) }
         if (performance.now() - lastCheckpoint >= 1500) { persist(bufferedTracks); bufferedTracks = []; lastCheckpoint = performance.now() }
       }

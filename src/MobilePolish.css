@@ -1,0 +1,128 @@
+/* Shared compact layout for phones. Desktop windows keep their full layout. */
+
+@media (max-width: 720px) {
+  html, body, #root { width: 100%; height: 100%; min-width: 0; }
+  body { min-width: 0 !important; overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  input, select, textarea { font-size: 16px; }
+  .app-shell { width: 100%; height: 100dvh; min-height: 100dvh; overflow: hidden; }
+
+  /* The floating desktop rail becomes a full-height touch drawer. */
+  :root[data-palette] .sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 40; width: min(86vw, 328px); height: 100dvh; margin: 0;
+    padding: calc(12px + env(safe-area-inset-top)) 10px calc(12px + env(safe-area-inset-bottom)) 12px;
+    border-radius: 0 26px 26px 0; transform: translateX(-108%); visibility: hidden;
+    transition: transform .25s var(--ease-out), visibility .25s; box-shadow: 30px 0 80px #0008;
+  }
+  :root[data-palette] .sidebar.sidebar-open { transform: translateX(0); visibility: visible; }
+  .sidebar .brand { height: 52px; margin-bottom: 10px; }
+  .sidebar .brand .mobile-close { width: 40px; height: 40px; }
+  .sidebar .nav-item, .sidebar .create-playlist-link { min-height: 44px; font-size: 14px; }
+  .sidebar-scroll { padding-right: 2px; }
+  .scrim { z-index: 39; background: #030508a8; backdrop-filter: blur(5px); }
+
+  .main-content { flex: 1 1 100%; width: 100%; max-width: 100%; height: 100dvh; min-width: 0; }
+  :root[data-palette] .topbar {
+    height: calc(58px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0; gap: 8px;
+    background: color-mix(in srgb, var(--bg) 78%, transparent); backdrop-filter: blur(24px) saturate(1.2);
+  }
+  .topbar::after { left: 12px; right: 12px; }
+  .history-buttons, .topbar-actions { display: none !important; }
+  .topbar .menu-button { display: grid; flex: none; width: 40px; height: 40px; border: 1px solid color-mix(in srgb, var(--text) 9%, transparent); border-radius: 13px; background: color-mix(in srgb, var(--panel) 72%, transparent); }
+  .topbar-search { flex: 1; max-width: none; height: 40px; margin: 0; padding: 0 12px; border-radius: 13px; background: color-mix(in srgb, var(--panel) 76%, transparent); }
+  .topbar-search kbd { display: none; }
+
+  .content-scroll { height: auto; min-height: 0; padding: 0 !important; scrollbar-gutter: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  :root[data-palette] .page-content, .page-content { width: 100%; max-width: 100%; margin: 0; padding: 18px 14px calc(var(--player) + 40px + env(safe-area-inset-bottom)) !important; }
+  .page-heading { align-items: stretch; flex-direction: column; gap: 14px; margin-bottom: 20px; }
+  .page-heading > div:first-child { min-width: 0; }
+  .page-heading h1, .settings-intro h1 { font-size: clamp(30px, 9vw, 38px); line-height: 1.02; overflow-wrap: anywhere; }
+  .page-description { max-width: 100%; font-size: 12.5px; line-height: 1.55; }
+  .heading-actions { width: 100%; flex-wrap: wrap; gap: 8px; }
+  .heading-actions > button { flex: 1 1 136px; min-height: 42px; border-radius: 13px; }
+  .primary-button, .secondary-button { min-height: 42px; border-radius: 13px; }
+
+  .library-panel, .playlist-card, .artist-card { border-radius: 18px; }
+  .panel-toolbar { height: auto; min-height: 52px; padding: 8px 11px; gap: 8px; flex-wrap: wrap; }
+  .toolbar-actions { min-width: 0; }
+  .track-list { padding: 4px 5px 8px; }
+  .track-row { grid-template-columns: 46px minmax(0, 1fr) auto !important; gap: 9px; min-height: 64px; padding: 7px 6px; border-radius: 14px; }
+  .track-index { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border-radius: 13px; background: transparent; }
+  .track-cover { width: 46px; height: 46px; border-radius: 13px; }
+  .track-meta { gap: 3px; }
+  .track-meta strong, .track-title-button { font-size: 13px; }
+  .track-details .artist-link { font-size: 11px; }
+  .track-source, .track-duration, .track-album { display: none !important; }
+  .track-actions { min-width: 0 !important; gap: 0; }
+  .track-actions .tiny-button, .track-actions .icon-button { width: 38px; height: 38px; min-width: 38px; min-height: 38px; }
+  .row-action, .track-delete, .track-add { opacity: 1 !important; }
+  .load-more { width: 100%; margin-top: 8px; }
+
+  /* One calm player: artwork, title and three actions above transport and waveform. */
+  :root { --player: 158px; }
+  .player-wrap { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); }
+  :root[data-palette] .player-bar {
+    grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 8px 7px;
+    height: auto; min-height: 0; padding: 12px 12px 10px; border-radius: 24px;
+    background: linear-gradient(145deg, color-mix(in srgb, var(--panel) 88%, transparent), color-mix(in srgb, var(--panel-2) 78%, transparent));
+    box-shadow: 0 22px 58px #0007, inset 0 1px #ffffff18; backdrop-filter: blur(28px) saturate(1.24);
+  }
+  .now-playing { grid-column: 1; grid-row: 1; gap: 10px; }
+  .now-cover-button, .now-cover { width: 48px; height: 48px; border-radius: 14px; }
+  .now-meta { gap: 2px; }
+  .now-meta strong { font-size: 13px; }
+  .now-meta .artist-link { font-size: 11px; }
+  .player-options { grid-column: 2; grid-row: 1; justify-self: end; gap: 3px; }
+  .player-options .focus-button, .player-options .volume-control { display: none !important; }
+  .player-options > .player-button, .player-options .queue-button { width: 38px; height: 38px; min-height: 38px; padding: 0; justify-content: center; border: 1px solid color-mix(in srgb, var(--text) 7%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--panel-2) 58%, transparent); }
+  .queue-button b { display: none; }
+  .player-controls { grid-column: 1 / -1; grid-row: 2; order: initial; gap: 1px; min-width: 0; }
+  .transport { gap: 12px; }
+  .player-button { width: 38px; height: 38px; }
+  .play-button { width: 50px; height: 50px; }
+  .buffered-progress { min-width: 0; }
+  .progress-wrap { grid-template-columns: 31px minmax(0, 1fr) 31px; gap: 7px; }
+  .seek-clock { font-size: 10px; }
+  .buffer-status { font-size: 9px; }
+  .player-info, .player-error { max-width: calc(100vw - 36px); margin-bottom: 7px; padding: 9px 12px; font-size: 11px; }
+
+  .queue-panel { top: auto; left: 8px; right: 8px; bottom: calc(var(--player) + 18px + env(safe-area-inset-bottom)); width: auto; height: min(68dvh, 620px); padding: 18px 11px 12px; border: 1px solid color-mix(in srgb, var(--text) 11%, transparent); border-radius: 24px; transform: translateY(115%); }
+  .queue-panel.open { transform: translateY(0); }
+  .queue-list { max-height: calc(100% - 96px); }
+  .notification-stack, .toast { left: 12px; right: 12px; bottom: calc(var(--player) + 22px + env(safe-area-inset-bottom)); }
+  .notification-card, .toast { width: auto; max-width: none; }
+
+  .modal-card, .playlist-composer, .artist-view, .mix-view, .catalog-view { max-width: calc(100vw - 20px); max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border-radius: 22px; }
+  .settings-layout { max-width: 100%; }
+  .settings-intro { margin-bottom: 18px; }
+  .settings-body { gap: 16px; }
+  .settings-nav { display: flex; overflow-x: auto; flex-wrap: nowrap; gap: 6px; padding-bottom: 4px; scrollbar-width: none; }
+  .settings-nav::-webkit-scrollbar { display: none; }
+  .settings-nav button { flex: none; min-height: 38px; padding: 0 11px; border: 1px solid color-mix(in srgb, var(--text) 7%, transparent); border-radius: 11px; }
+  .settings-nav button > svg:last-child { display: none; }
+  .settings-content { min-width: 0; }
+  .setting-card, .setting-toggle, .account-card, .about-card { padding: 15px; border-radius: 16px; }
+  .search-scope, .segmented { width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+  .search-scope button, .segmented button { flex: none; min-width: max-content; }
+  .mix-view { padding: 19px 13px; border-radius: 22px; }
+  .pulse-dial, .mix-view .pulse-dial { grid-template-columns: minmax(0, 1fr); }
+  .dial-stage { max-width: min(66vw, 280px); }
+}
+
+@media (max-width: 380px) {
+  .page-content { padding-left: 10px !important; padding-right: 10px !important; }
+  .transport { gap: 8px; }
+  .player-button { width: 35px; height: 35px; }
+  .play-button { width: 47px; height: 47px; }
+  .player-options > .player-button, .player-options .queue-button { width: 35px; height: 35px; }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .row-action, .track-delete, .track-add { opacity: 1 !important; }
+  .now-cover-button:hover:not(:disabled), .play-button:hover { transform: none; }
+}
+
+/* Features which depend on desktop window/tray APIs are hidden on Android. */
+:root[data-platform="android"] .focus-button,
+:root[data-platform="android"] .volume-control,
+:root[data-platform="android"] .autostart-setting,
+:root[data-platform="android"] .desktop-only-setting { display: none !important; }

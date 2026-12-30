@@ -4,9 +4,9 @@
   'use strict';
   const w = window;
   if (w.top !== w || !['https://vk.com', 'https://vk.ru'].includes(location.origin)) return;
-  if (w.__PULSE_VK_ARTISTS__?.version === 3) return;
+  if (w.__PULSE_VK_ARTISTS__?.version === 4) return;
   const requests = new Map(), releases = new Map(), hydrated = new Map(), artistPages = new Map();
-  let runtime;
+  let runtime, serviceCache;
   const current = () => Number(w.vk?.id) || 0;
   const identity = value => typeof value === 'string' && /^\d{1,30}$/.test(value) ? value : Number.isSafeInteger(value) && value > 0 ? String(value) : '';
   const clean = (value, max = 500) => {
@@ -19,11 +19,111 @@
     const candidate = typeof value === 'string' ? value : Array.isArray(value) ? [...value].sort((a, b) => (b.width || 0) - (a.width || 0))[0]?.url : value?.photo_600 || value?.photo_300 || value?.photo_200 || value?.photo_135;
     try { const u = new URL(candidate); return candidate.length <= 4096 && u.protocol === 'https:' && !u.username && !u.password && !/^(localhost|\d+\.\d+\.\d+\.\d+)$/.test(u.hostname) && !u.hostname.endsWith('.localhost') && !u.hostname.endsWith('.local') && !u.hostname.includes(':') && (!u.port || u.port === '443') ? u.href : undefined; } catch { return undefined; }
   };
+  const runtimeKey = id => /^\d+$/.test(String(id)) && Number.isSafeInteger(Number(id)) ? Number(id) : id;
   function services() {
+    if (serviceCache) return serviceCache;
     if (!runtime) w.webpackChunkvkweb?.push([[`pulse-artists-${Date.now()}-${Math.random()}`], {}, require => { runtime = require; }]);
-    if (!runtime?.m?.[217528] || !runtime.m[518943] || !runtime.m[751716]) throw new Error('Интерфейс артистов VK изменился. Обновите приложение.');
-    const container = runtime(217528).ensureDIRootWebContainer();
-    return { audio: container.resolve(runtime(518943).AudioApi), catalog: container.resolve(runtime(751716).CatalogApi) };
+    if (typeof runtime !== 'function' || !runtime.m) throw new Error('Интерфейс артистов VK изменился. Повторите загрузку страницы VK.');
+    const moduleWith = (names, knownIds, isValid) => {
+      const wanted = Array.isArray(names) ? names : [names], tried = new Set();
+      for (const id of knownIds) {
+        if (!Object.prototype.hasOwnProperty.call(runtime.m, id)) continue;
+        tried.add(String(id));
+        try {
+          const module = runtime(runtimeKey(id));
+          for (const name of wanted) if (isValid(module?.[name])) return module[name];
+        } catch { /* a lazy module may require a route that is not loaded yet */ }
+      }
+      let ids; try { ids = Object.keys(runtime.m); } catch { return null; }
+      for (const id of ids) {
+        if (tried.has(String(id))) continue;
+        let source = '';
+        try { source = String(runtime.m[id]); } catch { /* ignore an unreadable module */ }
+        if (!wanted.some(name => source.includes(name))) continue;
+        try {
+          const module = runtime(runtimeKey(id));
+          for (const name of wanted) if (isValid(module?.[name])) return module[name];
+        } catch { /* a lazy module may require a route that is not loaded yet */ }
+      }
+      return null;
+    };
+    const root = moduleWith(['ensureDIRootWebContainer'], [942698, 217528], value => typeof value === 'function');
+    let container = null;
+    try { container = root?.(); } catch { /* try a renamed provider below */ }
+    if (!container || typeof container.resolve !== 'function') {
+      // The export key can change without changing the provider module. Only
+      // call zero-argument functions in a module that still names the VK root.
+      for (const id of Object.keys(runtime.m)) {
+        let source = ''; try { source = String(runtime.m[id]); } catch { continue; }
+        if (!source.includes('ensureDIRootWebContainer') || !source.includes('DIRootWebProvider')) continue;
+        let module; try { module = runtime(runtimeKey(id)); } catch { continue; }
+        for (const value of Object.values(module || {})) {
+          if (typeof value !== 'function') continue;
+          try { const candidate = value(); if (candidate && typeof candidate.resolve === 'function') { container = candidate; break; } } catch { /* constructor or unrelated export */ }
+        }
+        if (container) break;
+      }
+    }
+    const resolve = value => { if (!container || value == null) return null; try { return container.resolve(value); } catch { return null; } };
+    const isAudio = value => ['searchArtists', 'getAudiosByArtist', 'getSnippets', 'getById'].every(name => typeof value?.[name] === 'function');
+    const isCatalog = value => ['getAudio', 'getAudioArtist', 'getSection', 'getBlockItems'].every(name => typeof value?.[name] === 'function');
+    const byShape = (signatures, methods, valid) => {
+      if (!container) return null;
+      let ids; try { ids = Object.keys(runtime.m); } catch { return null; }
+      for (const id of ids) {
+        let source = ''; try { source = String(runtime.m[id]); } catch { continue; }
+        if (!signatures.every(signature => source.includes(signature))) continue;
+        let module; try { module = runtime(runtimeKey(id)); } catch { continue; }
+        for (const value of Object.values(module || {})) {
+          if (typeof value !== 'function') continue;
+          const instance = resolve(value);
+          if (instance && methods.every(name => typeof instance[name] === 'function') && valid(instance)) return instance;
+        }
+      }
+      return null;
+    };
+    const audioToken = moduleWith(['AudioApi', 'MusicAudioApi'], [848973, 518943], value => value != null);
+    const catalogToken = moduleWith(['CatalogApi', 'MusicCatalogApi'], [662858, 751716], value => value != null);
+    let audio = resolve(audioToken), catalog = resolve(catalogToken);
+    // A token resolved by its exported service name is VK's own namespace
+    // object even if a particular route exposes only part of its methods, so
+    // keep it. Shape discovery is only for modules VK exported under new names.
+    if (!audio) audio = byShape(['getAudiosByArtist', 'getSnippets'], ['searchArtists', 'getSnippets', 'getById'], isAudio);
+    if (!catalog) catalog = byShape(['getAudioArtist', 'getAudio'], ['getAudio', 'getAudioArtist', 'getSection', 'getBlockItems'], isCatalog);
+    // Every ApiNamespace method is just apiClient.request('<namespace>.<method>')
+    // on VK's own session-bound client. If one service class moved to another
+    // lazy chunk, reuse the client exposed by the service that did load.
+    let apiClient = [audio?.apiClient, catalog?.apiClient].find(value => value && typeof value.request === 'function');
+    if (!apiClient && container) {
+      let ids; try { ids = Object.keys(runtime.m); } catch { ids = []; }
+      for (const id of ids) {
+        let source = ''; try { source = String(runtime.m[id]); } catch { continue; }
+        if (!source.includes('fetchWebToken') || !source.includes('request')) continue;
+        let module; try { module = runtime(runtimeKey(id)); } catch { continue; }
+        for (const value of Object.values(module || {})) {
+          const candidate = typeof value === 'function' ? resolve(value) : value;
+          if (candidate && typeof candidate.request === 'function' && typeof candidate.fetchWebToken === 'function') { apiClient = candidate; break; }
+        }
+        if (apiClient) break;
+      }
+    }
+    const namespaceApi = (namespace, client) => new Proxy(Object.create(null), { get(_target, method) {
+      if (typeof method !== 'string' || method === 'then' || method === 'apiClient') return undefined;
+      return (params, options) => client.request(`${namespace}.${method}`, params, options);
+    } });
+    if (!audio && apiClient) audio = namespaceApi('audio', apiClient);
+    if (!catalog && apiClient) catalog = namespaceApi('catalog', apiClient);
+    if (!audio || !catalog) throw new Error('Интерфейс артистов VK изменился. Повторите загрузку страницы VK.');
+    serviceCache = { audio, catalog };
+    return serviceCache;
+  }
+  async function servicesWhenReady() {
+    let lastError;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try { return services(); } catch (error) { lastError = error; }
+      if (attempt < 7) await new Promise(done => setTimeout(done, 250));
+    }
+    throw lastError || new Error('Интерфейс артистов VK изменился. Повторите загрузку страницы VK.');
   }
   function artist(raw) {
     const id = identity(raw?.id), name = clean(raw?.name, 200);
@@ -41,7 +141,7 @@
   }
   function register(rows) {
     if (!Array.isArray(rows) || rows.length > 500) throw new Error('VK вернул некорректный список треков.');
-    const account = current(), { audio } = services();
+    const account = current(), { audio } = serviceCache || services();
     const toTuple = raw => {
       if (Array.isArray(raw)) return raw;
       const tuple = [];
@@ -75,7 +175,7 @@
     return w.__PULSE_VK_WEB__.acceptSearch(tuples);
   }
   async function run(input, expected, valid) {
-    const { audio, catalog } = services();
+    const { audio, catalog } = await servicesWhenReady();
     const call = async task => { valid(); const result = await task(); valid(); return result; };
     const expandReleases = async data => {
       const rows = [...(data.playlists || [])], seen = new Set(); let hasMore = false;
@@ -249,7 +349,7 @@
     }
     throw new Error('Неизвестный раздел музыки.');
   }
-  Object.defineProperty(w, '__PULSE_VK_ARTISTS__', { configurable: true, value: Object.freeze({ version: 3,
+  Object.defineProperty(w, '__PULSE_VK_ARTISTS__', { configurable: true, value: Object.freeze({ version: 4,
     start(key, input, expected) {
       if (!expected || current() !== expected || typeof key !== 'string' || key.length > 100 || !input || typeof input !== 'object' || !w.__PULSE_VK_WEB__?.acceptSearch) return false;
       if (requests.has(key)) return true;

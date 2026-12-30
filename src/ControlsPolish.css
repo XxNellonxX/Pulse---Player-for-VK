@@ -1,0 +1,190 @@
+/* Pulse controls polish: neutral buttons, segmented switches and chips share one
+   glass surface instead of flat grey. The selected option wears the accent, so
+   search scopes, catalog tabs and source switches read the same on every
+   palette (dark, light and high-contrast). */
+
+/* ── Selected tabs and segmented switches ──────────────────────────────── */
+
+:root[data-palette] .segmented,
+:root[data-palette] .catalog-tabs,
+:root[data-palette] .service-import-tabs,
+:root[data-palette] .sc-source-modes,
+:root[data-palette] .snippet-shelf-filter,
+:root[data-palette] .focus-mode-tabs,
+:root[data-palette] .artist-source-switch {
+  display: inline-flex; align-items: center; gap: 4px; width: fit-content;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  box-shadow: inset 0 1px #ffffff0c, 0 10px 26px #0000001c;
+  backdrop-filter: blur(18px) saturate(1.12);
+}
+:root[data-palette] .focus-mode-tabs { gap: 2px; padding: 3px; }
+:root[data-palette] .snippet-shelf-filter { padding: 3px; }
+
+:root[data-palette] .segmented button,
+:root[data-palette] .catalog-tabs > button,
+:root[data-palette] .service-import-tabs button,
+:root[data-palette] .sc-source-modes button,
+:root[data-palette] .snippet-shelf-filter button,
+:root[data-palette] .focus-mode-tabs button,
+:root[data-palette] .artist-source-switch button {
+  border: 0; border-radius: 999px; background: transparent; color: var(--muted);
+  font-weight: 600;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 200ms ease;
+}
+
+:root[data-palette] .segmented button:hover:not(.active):not([aria-pressed="true"]),
+:root[data-palette] .catalog-tabs > button:hover:not(.active),
+:root[data-palette] .service-import-tabs button:hover:not(.active):not(:disabled),
+:root[data-palette] .sc-source-modes button:hover:not(.is-selected):not(:disabled),
+:root[data-palette] .snippet-shelf-filter button:hover:not([aria-pressed="true"]),
+:root[data-palette] .focus-mode-tabs button:hover:not(.active),
+:root[data-palette] .artist-source-switch button:hover:not(.active) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+:root[data-palette] .segmented button.active,
+:root[data-palette] .segmented button[aria-pressed="true"],
+:root[data-palette] .catalog-tabs > button.active,
+:root[data-palette] .service-import-tabs button.active,
+:root[data-palette] .sc-source-modes button.is-selected,
+:root[data-palette] .sc-source-modes button[aria-pressed="true"],
+:root[data-palette] .snippet-shelf-filter button[aria-pressed="true"],
+:root[data-palette] .focus-mode-tabs button.active,
+:root[data-palette] .artist-source-switch button.active {
+  color: var(--accent-ink);
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 80%, var(--aura-2)));
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 26%, transparent), inset 0 1px #ffffff26;
+}
+
+:root[data-palette] .catalog-tabs > button.active > span {
+  background: color-mix(in srgb, var(--accent-ink) 16%, transparent);
+  color: var(--accent-ink);
+}
+
+/* ── Secondary buttons ─────────────────────────────────────────────────── */
+
+:root[data-palette] .secondary-button {
+  border: 1px solid color-mix(in srgb, var(--text) 13%, transparent);
+  background: color-mix(in srgb, var(--panel) 68%, transparent);
+  color: var(--text);
+  box-shadow: inset 0 1px #ffffff0a;
+  backdrop-filter: blur(14px);
+}
+:root[data-palette] .secondary-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  color: var(--text);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 14%, transparent), inset 0 1px #ffffff12;
+}
+:root[data-palette] .secondary-button:active:not(:disabled) { transform: scale(.975); }
+
+/* ── Account chip in the top bar ───────────────────────────────────────── */
+
+:root[data-palette] .user-chip {
+  min-height: 36px; gap: 9px; padding: 4px 12px 4px 5px;
+  border: 1px solid color-mix(in srgb, var(--text) 11%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  color: var(--text);
+  box-shadow: inset 0 1px #ffffff0a;
+  backdrop-filter: blur(14px);
+}
+:root[data-palette] .user-chip:hover {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  color: var(--text);
+}
+:root[data-palette] .user-chip .avatar {
+  width: 26px; height: 26px; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
+  color: var(--accent-fg, var(--accent));
+}
+:root[data-palette] .user-chip-name { color: var(--text); font-weight: 560; }
+:root[data-palette] .user-chip > svg { color: var(--muted); transition: color 160ms ease; }
+:root[data-palette] .user-chip:hover > svg { color: var(--text); }
+
+/* ── Artist and filter chips ───────────────────────────────────────────── */
+
+:root[data-palette] .artist-follows-strip > button,
+:root[data-palette] .snippet-artists-row button,
+:root[data-palette] .catalog-followed-list > button,
+:root[data-palette] .catalog-artist-links > button {
+  border-color: color-mix(in srgb, var(--text) 11%, transparent);
+  background: color-mix(in srgb, var(--panel) 58%, transparent);
+  color: var(--text);
+}
+:root[data-palette] .artist-follows-strip > button:hover,
+:root[data-palette] .snippet-artists-row button:hover,
+:root[data-palette] .catalog-followed-list > button:hover,
+:root[data-palette] .catalog-artist-links > button:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  color: var(--text);
+}
+
+/* ── Inline text buttons ────────────────────────────────────────────────
+   These were left without any rule, so the browser painted its default
+   grey button face. They now read as accent links with a soft pill on
+   hover, next to notices, search statuses and import review rows. */
+
+:root[data-palette] .text-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 5px 10px;
+  border: 0; border-radius: 999px;
+  background: transparent;
+  color: var(--accent-fg, var(--accent));
+  font: inherit; font-weight: 600; line-height: 1.2; white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, transform 140ms ease;
+}
+:root[data-palette] .text-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-fg, var(--accent));
+}
+:root[data-palette] .text-button:active:not(:disabled) { transform: scale(.97); }
+:root[data-palette] .text-button:disabled { opacity: .45; cursor: not-allowed; }
+:root[data-palette] .notice .text-button { align-self: center; flex: none; }
+:root[data-palette] .search-status .text-button { margin-left: 2px; }
+:root[data-palette] .mix-view .notice .text-button { padding: 5px 10px; border: 0; background: transparent; }
+:root[data-palette] .mix-view .notice .text-button:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+/* ── Import collection picker ─────────────────────────────────────────────
+   The block had no layout rules at all, so its heading, default-grey link
+   and bulleted checkboxes piled on top of each other. */
+
+:root[data-palette] .service-collection-selection {
+  display: grid; gap: 10px; margin-top: 14px; padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+:root[data-palette] .service-collection-selection > div:first-child {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+:root[data-palette] .service-collection-selection strong { font-size: 12px; font-weight: 600; }
+:root[data-palette] .service-collection-selection ul {
+  display: grid; gap: 6px; margin: 0; padding: 0; list-style: none;
+  max-height: 260px; overflow: auto;
+}
+:root[data-palette] .service-collection-selection li label {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 11px; border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+  background: color-mix(in srgb, var(--panel-2) 55%, transparent);
+  font-size: 11.5px; cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+:root[data-palette] .service-collection-selection li label:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel-2));
+}
+:root[data-palette] .service-collection-selection input[type="checkbox"] {
+  flex: none; width: 15px; height: 15px; accent-color: var(--accent);
+}
+:root[data-palette] .service-collection-selection li span { display: grid; gap: 2px; min-width: 0; }
+:root[data-palette] .service-collection-selection li small { color: var(--muted); font-size: 10.5px; }
+:root[data-palette] .service-collection-selection > .primary-button { justify-self: start; }

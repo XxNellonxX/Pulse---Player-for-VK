@@ -32,6 +32,20 @@ export const THEME_PALETTES: readonly ThemePalette[] = [
   palette('glass', 'Стекло', 'Полупрозрачные слои и мягкий свет', 'dark', '#9cddff', ['#101b2c', '#192c42', '#223b54', '#2e4c65', '#49647d', '#f0f7ff', '#bdccdd', '#a7bace'], 22),
 ]
 
+/** Three ambient colours per palette. They feed the app aura, scene light and
+ * glass reflections; the contrast theme deliberately stays completely flat. */
+const PALETTE_AURAS: Record<string, readonly [string, string, string]> = {
+  graphite: ['#bdff62', '#6f8cff', '#49d7ba'], porcelain: ['#a8c97d', '#e2b6cb', '#8ebbd2'],
+  contrast: ['#000000', '#000000', '#000000'], retro: ['#f3bd74', '#d77b68', '#6da48d'],
+  cyberpunk: ['#f4f656', '#7b7dff', '#30b7e6'], neon: ['#ff88d6', '#8d70ff', '#42ded3'],
+  aurora: ['#62d6bd', '#669dea', '#b083e2'], deepsea: ['#5ba6df', '#52cfbd', '#6c79d0'],
+  forest: ['#91be72', '#76b38f', '#b7aa68'], desert: ['#e0a26d', '#bb8970', '#d8c18a'],
+  blossom: ['#dc8eb2', '#c5a5e1', '#f0b9bc'], paper: ['#7fa4ae', '#c09a75', '#8ba98a'],
+  midnight: ['#8c87e8', '#657ccf', '#bc89cf'], ember: ['#ff9f78', '#d57862', '#b58c70'],
+  ultraviolet: ['#b283f1', '#757be2', '#dc7ec2'], y2k: ['#73a4ff', '#9bd7ff', '#c2a7ff'],
+  glass: ['#6fc1ff', '#918cff', '#54d8db'],
+}
+
 export function findPalette(id?: string): ThemePalette | undefined { return THEME_PALETTES.find(theme => theme.id === id) }
 
 export function accentInk(value: string): '#11130f' | '#ffffff' {
@@ -68,6 +82,7 @@ export function applyTheme(settings: AppSettings): () => void {
     const theme = settings.theme === 'system' ? findPalette(preference.matches ? 'porcelain' : 'graphite')! : findPalette(settings.palette) || findPalette(fallback)!
     root.dataset.theme = theme.mode
     root.dataset.palette = theme.id
+    root.dataset.effects = settings.ambientEffects === false ? 'calm' : 'glow'
     root.dataset.style = settings.style
     root.classList.toggle('style-minimal', settings.style === 'minimal')
     root.classList.toggle('style-compact', settings.style === 'compact')
@@ -78,7 +93,8 @@ export function applyTheme(settings: AppSettings): () => void {
     root.style.colorScheme = theme.mode === 'light' ? 'light' : 'dark'
     const colors = theme.colors
     const accent = /^#[0-9a-f]{6}$/i.test(settings.accent) ? settings.accent : theme.accent
-    const tokens: Record<string, string> = { '--bg': colors.bg, '--panel': colors.panel, '--panel-2': colors.panel2, '--panel-3': colors.panel3, '--line': colors.line, '--text': colors.text, '--muted': colors.muted, '--subtle': colors.subtle, '--accent': accent, '--accent-ink': accentInk(accent), '--accent-fg': accentForeground(accent, colors.panel), '--radius': `${theme.radius}px`, '--text-scale': String(Math.max(.85, Math.min(1.35, settings.textScale || 1))), '--shadow': theme.mode === 'light' ? '0 16px 45px #2530270b' : theme.mode === 'high-contrast' ? 'none' : '0 16px 54px #00000030', '--danger': theme.mode === 'light' ? '#a72b37' : '#ffaca1' }
+    const aura = PALETTE_AURAS[theme.id] || [accent, accent, accent]
+    const tokens: Record<string, string> = { '--bg': colors.bg, '--panel': colors.panel, '--panel-2': colors.panel2, '--panel-3': colors.panel3, '--line': colors.line, '--text': colors.text, '--muted': colors.muted, '--subtle': colors.subtle, '--accent': accent, '--accent-ink': accentInk(accent), '--accent-fg': accentForeground(accent, colors.panel), '--aura-1': aura[0], '--aura-2': aura[1], '--aura-3': aura[2], '--aura-opacity': theme.mode === 'high-contrast' ? '0' : theme.mode === 'light' ? '.16' : theme.id === 'glass' ? '.42' : '.32', '--radius': `${theme.radius}px`, '--text-scale': String(Math.max(.85, Math.min(1.35, settings.textScale || 1))), '--shadow': theme.mode === 'light' ? '0 16px 45px #2530270b' : theme.mode === 'high-contrast' ? 'none' : '0 16px 54px #00000030', '--danger': theme.mode === 'light' ? '#a72b37' : '#ffaca1' }
     for (const [key, value] of Object.entries(tokens)) root.style.setProperty(key, value)
   }
   apply()

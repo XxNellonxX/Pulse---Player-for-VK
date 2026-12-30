@@ -35,9 +35,6 @@ export type RankedSourceCandidate<T extends SoundCloudCandidate = SoundCloudCand
 export type ConfirmedSourceBinding = { trackId: string; sourceId: string };
 export type SourceMatchingOptions = {
   preferExplicit?: boolean;
-  /** Playback may deliberately upgrade a clean library copy under the user's
-   * explicit preference. Other identity/version checks remain strict. */
-  allowExplicitUpgrade?: boolean;
   confirmed?: ConfirmedSourceBinding;
 };
 export type RankedSourceResult<T extends SoundCloudCandidate = SoundCloudCandidate> = {
@@ -257,8 +254,7 @@ export function rankSoundCloudCandidates<T extends SoundCloudCandidate>(
       if (wanted.isrc === identity.isrc) score += 10;
       else mismatch('isrc');
     }
-    const explicitUpgrade = options.preferExplicit && options.allowExplicitUpgrade && wanted.censorship === 'clean' && identity.censorship === 'explicit';
-    if (wanted.censorship !== 'unknown' && !explicitUpgrade) {
+    if (wanted.censorship !== 'unknown') {
       if (identity.censorship === 'unknown') review('censorship-unknown');
       else if (identity.censorship !== wanted.censorship) mismatch('censorship');
     }

@@ -38,7 +38,7 @@ try {
   await page.locator('.queue-row').filter({ hasText: 'Fixture ' + victim.split('-')[1] }).getByRole('button', { name: 'Удалить', exact: true }).click();
   await page.getByRole('button', { name: 'Закрыть очередь', exact: true }).click();
   await page.getByRole('button', { name: 'Моя музыка', exact: true }).click();
-  const requested = page.locator('.track-row[data-track-id="song-8"]'); await requested.getByRole('button', { name: 'Дополнительные действия', exact: true }).click(); await requested.getByRole('button', { name: 'В очередь', exact: true }).click();
+  const requested = page.locator('.track-row[data-track-id="song-8"]'); await requested.getByRole('button', { name: 'Дополнительные действия', exact: true }).click(); await page.locator('.pulse-menu[role=menu]:visible').getByRole('menuitem', { name: 'Добавить в очередь', exact: true }).click();
   state = await settle(value => value.queue.includes('song-8') && !value.queue.includes(victim), 'queue edits');
   const expected = ['song-1', 'song-2', 'song-3'].filter(id => id !== victim).concat('song-8');
   await toggleShuffle(true); state = await toggleShuffle(false); assert.deepEqual(state.queue, expected);
@@ -56,7 +56,7 @@ try {
     const status = { state: 'connected', mode: 'web', message: 'QA fixture', capabilities: [], user: { id: 42, name: 'QA' } };
     window.desktop = { connectVk: async () => status, refreshVk: async () => ({ complete: false, unchanged: true, status }), searchVk: async () => [discovery], onCommand: () => () => {}, saveState: async value => { localStorage.setItem('pulse-preview', JSON.stringify(value)); } };
   }, tracks[9]);
-  await page.getByRole('button', { name: 'Подключить VK', exact: true }).click();
+  await page.getByRole('button', {name:/Подключить VK|Войти в VK/}).first().click();
   await page.locator('#global-search').fill('Discovery Outside Own'); await page.locator('.track-list .track-title-button').filter({ hasText: 'Discovery Outside Own' }).click();
   const active = () => page.locator('.now-playing strong').innerText();
   assert.equal(await active(), 'Discovery Outside Own');

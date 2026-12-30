@@ -1,0 +1,10 @@
+domain.example.abc
+pvp.net
+steamserver.net
+steamcontent.com
+steampowered.com
+steamcommunity.com
+steamstatic.com
+steamusercontent.com
+steamconnecttest.com
+steampipe.akamaized.net

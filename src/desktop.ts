@@ -1,7 +1,8 @@
 import { invoke, isTauri, convertFileSrc } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { DesktopAPI, DesktopCommand, Track, PersistedState, VkSnapshot, VkWebPlayback, ImportProgress } from './shared/contracts'
+import type { DesktopAPI, DesktopCommand, Track, PersistedState, VkSnapshot, VkWebPlayback, VkWebSpectrum, ImportProgress, BypassStatus } from './shared/contracts'
 import { soundCloudMediaUrl, soundCloudSessionId } from './shared/mediaSource'
+import { canonicalSoundCloudTrackId } from './soundcloudTrackId'
 
 // Windows and macOS share this Tauri bridge. Browser preview stays local.
 if (isTauri()) {
@@ -11,6 +12,10 @@ if (isTauri()) {
     getTrackLyrics: id => invoke('get_track_lyrics', { id }),
     getAutostart: () => invoke('get_autostart'),
     setAutostart: enabled => invoke('set_autostart', { enabled }),
+    setFocusWindowMode: mode => invoke('set_focus_window_mode', { mode }),
+    bypassStatus: () => invoke<BypassStatus>('bypass_status'),
+    bypassStart: () => invoke<BypassStatus>('bypass_start'),
+    bypassStop: () => invoke<BypassStatus>('bypass_stop'),
     readServicePlaylist: url => invoke('read_service_playlist', { url }),
     serviceImportStatus: () => invoke('service_import_status'),
     connectServiceImport: input => invoke('connect_service_import', { clientId: null, ...input }),
@@ -38,12 +43,34 @@ if (isTauri()) {
       const page = await invoke<{ items: import('./shared/sourceMatching').SoundCloudCandidate[]; nextHref?: string }>('search_soundcloud', { query })
       return { collection: page.items, hasMore: Boolean(page.nextHref) }
     },
+    searchSoundCloudTracks: async (query, cursor) => {
+      const page = await invoke<{ items: Track[]; nextHref?: string }>('search_soundcloud_tracks', { query, cursor: cursor || null })
+      return { ...page, items: page.items.map(track) }
+    },
+    searchSoundCloudEditions: async query => {
+      const page = await invoke<{ items: import('./shared/sourceMatching').SoundCloudCandidate[]; nextHref?: string }>('search_soundcloud', { query })
+      return page.items.filter(item => item.streamable !== false && /^\d+$/.test(item.id)).map(item => ({ id: `sc:${item.id}`, source: 'soundcloud' as const, sourceId: item.id, title: item.title, artist: item.artist, album: '', duration: item.duration || 0, available: true, url: item.permalinkUrl || `https://soundcloud.com/tracks/${item.id}`, artworkUrl: item.artworkUrl, addedAt: Date.now(), remote: { ownerId: 0, audioId: 0, inLibrary: false, searchResult: true } }))
+    },
+    searchYandexTracks: async (query, page = 0) => {
+      const result = await invoke<{ items: Track[]; hasMore: boolean; page: number }>('search_yandex_tracks', { query, page })
+      return { ...result, items: (result.items || []).map(track) }
+    },
+    resolveYandexTrack: trackId => invoke('resolve_yandex_track', { trackId }),
     resolveSoundCloudCandidate: url => invoke('resolve_soundcloud_candidate', { url }),
     bindSoundCloud: (trackId, sourceId, selection = 'user') => invoke('bind_soundcloud', { trackId, sourceId, selection }),
     soundCloudBinding: trackId => invoke('soundcloud_binding', { trackId }),
     resolveSoundCloud: async trackId => {
-      const source = await invoke<{ path: string; title: string; explicit?: boolean; sourceId: string }>('resolve_soundcloud', { trackId })
+      const source = await invoke<{ path: string; title: string; explicit?: boolean; sourceId: string; format: string }>('resolve_soundcloud', { trackId })
       return { ...source, url: soundCloudMediaUrl(source.path, convertFileSrc) }
+    },
+    resolveSoundCloudTrack: async trackId => {
+      const source = await invoke<{ path: string; title: string; explicit?: boolean; sourceId: string; format: string }>('resolve_soundcloud_track', { trackId })
+      return { ...source, url: soundCloudMediaUrl(source.path, convertFileSrc) }
+    },
+    saveSoundCloudTrack: async trackId => {
+      const id = canonicalSoundCloudTrackId(trackId)
+      if (!id) throw new Error('Некорректный идентификатор записи SoundCloud.')
+      return track(await invoke<Track>('save_soundcloud_track', { trackId: id }))
     },
     releaseSoundCloud: url => invoke('release_soundcloud', { sessionId: url === undefined ? null : soundCloudSessionId(url) }),
     getState: async () => {
@@ -53,6 +80,8 @@ if (isTauri()) {
     // Native code owns the track registry and remote playlists. Send only the
     // renderer-owned references/preferences instead of the whole VK catalog.
     saveState: state => invoke('save_state', { state: { ...state, tracks: [], playlists: state.playlists.filter(playlist => !playlist.remote) } }),
+    getDial: () => invoke('get_dial'),
+    saveDial: dial => invoke('save_dial', { dial }),
     importFiles: async () => (await invoke<Track[]>('import_files')).map(track),
     uploadFilesToVk: () => invoke('upload_files_to_vk'),
     attachVkSource: id => invoke('attach_vk_source', { id }),
@@ -72,7 +101,10 @@ if (isTauri()) {
       return () => { disposed = true; void pending.then(unlisten => unlisten()) }
     },
     removeTrack: id => invoke('remove_track', { id }),
-    openExternal: url => invoke('open_external', { url }),
+    openExternal: url => {
+      if (!/^https:\/\//i.test(url)) return Promise.reject(new Error('Ссылка должна начинаться с https://'))
+      return invoke('open_external', { url })
+    },
     openVkMusic: () => invoke('open_vk_music'),
     getVkStatus: () => invoke('get_vk_status'),
     connectVk: () => invoke('connect_vk'),
@@ -82,7 +114,7 @@ if (isTauri()) {
     deleteVkTrack: id => invoke('delete_vk_track', { id }),
     vkPlaylistChange: input => invoke('vk_playlist_change', { playlistId: null, title: null, description: null, trackIds: null, track: null, ...input }),
     searchVk: query => invoke('search_vk', { query }),
-  artistMusic: input => invoke('vk_artist_music', { input }),
+    artistMusic: input => invoke(input.provider === 'soundcloud' ? 'soundcloud_artist_music' : 'vk_artist_music', { input }),
     resolveVkTrack: async id => track(await invoke<Track>('resolve_vk_track', { id })),
     vkWebControl: command => invoke('vk_web_control', { id: null, position: null, volume: null, equalizer: null, ...command }),
     onVkUpdate(callback) {
@@ -90,9 +122,15 @@ if (isTauri()) {
       const pending = listen<VkSnapshot>('vk:web-update', event => { if (!disposed) callback(event.payload) })
       return () => { disposed = true; void pending.then(unlisten => unlisten()) }
     },
+
     onVkPlayback(callback) {
       let disposed = false
       const pending = listen<VkWebPlayback>('vk:web-playback', event => { if (!disposed) callback(event.payload) })
+      return () => { disposed = true; void pending.then(unlisten => unlisten()) }
+    },
+    onVkSpectrum(callback) {
+      let disposed = false
+      const pending = listen<VkWebSpectrum>('vk:web-spectrum', event => { if (!disposed) callback(event.payload) })
       return () => { disposed = true; void pending.then(unlisten => unlisten()) }
     },
     getVersion: () => invoke('get_version'),

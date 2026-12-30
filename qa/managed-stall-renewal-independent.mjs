@@ -46,7 +46,7 @@ async function run(name, options, action) {
       if(options.virtualClock||options.fastTimers){window.__clock=performance.now();Object.defineProperty(performance,'now',{configurable:true,value:()=>window.__clock});}
       Object.defineProperty(navigator,'mediaSession',{configurable:true,value:{metadata:null,setActionHandler:(name,fn)=>window.__actions[name]=fn}});
       window.Audio=class extends EventTarget {
-        constructor(){super();Object.assign(this,{paused:true,error:null,currentTime:0,duration:180,readyState:0,networkState:2,src:'',volume:0,plays:0,buffered:{length:1,start:()=>0,end:()=>180}});window.__audios.push(this);}
+        constructor(){super();Object.assign(this,{dataset:{},paused:true,error:null,currentTime:0,duration:180,readyState:0,networkState:2,src:'',volume:0,plays:0,buffered:{length:1,start:()=>0,end:()=>180}});window.__audios.push(this);}
         getAttribute(name){return name==='src'?this.src:null;}removeAttribute(name){if(name==='src')this.src='';}
         load(){} play(){this.plays++;this.paused=false;this.dispatchEvent(new Event('playing'));return Promise.resolve();}pause(){this.paused=true;this.dispatchEvent(new Event('pause'));}
       };
@@ -54,7 +54,7 @@ async function run(name, options, action) {
       let resolveSequence=0;
       window.desktop={
         resolveVkTrack:async id=>track(id),soundCloudBinding:async id=>({id:'sc-'+id,title:'Song '+id,artist:'Artist',duration:180,streamable:true}),soundCloudStatus:async()=>({configured:options.configured!==false,managed:options.managed===true,proxy:false,message:''}),
-        resolveSoundCloud(id){const number=++resolveSequence;window.__resolveCalls.push({id,number});if(options.failFirstResolve&&number===1)return Promise.reject(Error('synthetic-provider-unavailable'));const result={url:location.origin+'/__relay/session-'+number+'/0',title:'Song '+id,sourceId:'sc-'+id};return options.holdFirstResolve&&number===1||options.holdSecondResolve&&number===2?new Promise(resolve=>window.__gates.push(()=>resolve(result))):Promise.resolve(result);},
+        resolveSoundCloud(id){const number=++resolveSequence;window.__resolveCalls.push({id,number});if(options.failFirstResolve&&number===1)return Promise.reject(Error('synthetic-provider-unavailable'));const result={url:location.origin+'/__relay/session-'+number+'/0',title:'Song '+id,sourceId:'sc-'+id,format:'hls'};return options.holdFirstResolve&&number===1||options.holdSecondResolve&&number===2?new Promise(resolve=>window.__gates.push(()=>resolve(result))):Promise.resolve(result);},
         releaseSoundCloud:async url=>{window.__releases.push(url);if(options.releaseFails)throw Error('synthetic-release-failure');},vkWebControl:async command=>{window.__controls.push(command);return{accepted:true};},onVkPlayback:fn=>{window.__listeners.add(fn);return()=>window.__listeners.delete(fn);},
       };
       window.__emit=patch=>{for(const listener of window.__listeners)listener({id:'a',requestedId:'a',playing:false,buffering:false,position:0,duration:180,ended:false,...patch});};
@@ -79,6 +79,18 @@ const advance=async(page,milliseconds)=>{await page.evaluate(milliseconds=>windo
 const noVk=async page=>assert.equal(await page.evaluate(()=>window.__controls.some(item=>item.operation==='play'||item.operation==='resume')),false);
 const renewCalls=async(page,ids)=>assert.deepEqual(await page.evaluate(()=>window.__resolveCalls.map(item=>item.id)),ids);
 try {
+  await run('slow required grant preparation does not consume the stream renewal budget',{managed:true,fastTimers:true,holdFirstResolve:true,vkUnavailable:true},async page=>{
+    await page.evaluate(()=>window.__playback.playTrack('a'));
+    await page.waitForFunction(()=>window.__resolveCalls.length===1&&window.__gates.length===1);
+    await advance(page,12000);
+    await renewCalls(page,['a']);
+    assert.equal(await page.evaluate(()=>window.__engines.length),0);
+    assert.equal(await page.evaluate(()=>window.__state.currentTrackId),'a');
+    await page.evaluate(()=>window.__gates.shift()());
+    await page.waitForFunction(()=>window.__engines.length===1&&window.__playback.playing);
+    await renewCalls(page,['a']);await noVk(page);
+    assert.equal(await page.evaluate(()=>window.__playback.sourceLabel),'SoundCloud');
+  });
   await run('cold managed grant with no decoder readiness gets one fresh grant and starts on SC',{managed:true,fastTimers:true,holdMedia:true},async page=>{
     await start(page);
     await advance(page,5999);await renewCalls(page,['a']);await noVk(page);
@@ -87,7 +99,7 @@ try {
     assert.equal(await page.evaluate(()=>window.__engines[0].destroyed),true);
     assert.equal(await page.evaluate(()=>window.__audios.filter(audio=>!audio.paused).length),1);
   });
-  await run('two frozen managed clocks exhaust exactly two grants despite synthetic playing events',{managed:true,fastTimers:true,autoSkip:true},async page=>{
+  await run('two frozen managed clocks exhaust A, try exact VK once, then auto-advance to B',{managed:true,fastTimers:true,autoSkip:true},async page=>{
     await start(page);await page.waitForFunction(()=>window.__playback.playing);
     for(let attempt=0;attempt<2;attempt++){
       for(let second=0;second<6;second++){
@@ -99,15 +111,17 @@ try {
     await page.waitForFunction(()=>window.__controls.some(command=>command.operation==='play'));
     await renewCalls(page,['a','a']);assert.equal(await page.evaluate(()=>window.__state.currentTrackId),'a');
     await page.evaluate(()=>{for(const engine of window.__engines){engine.expired();engine.retryable();engine.fatal();}});
-    await advance(page,30000);await renewCalls(page,['a','a']);
+    await advance(page,30000);await page.waitForFunction(()=>window.__state.currentTrackId==='b'&&window.__playback.playing);
+    await renewCalls(page,['a','a','b']);
     assert.deepEqual(await page.evaluate(()=>window.__controls.filter(command=>command.operation==='play').map(command=>command.id)),['a']);
   });
-  await run('unavailable VK stops after two managed stalls and cannot loop back to restricted VK',{managed:true,fastTimers:true,vkUnavailable:true,autoSkip:true},async page=>{
+  await run('unavailable VK auto-advances after two managed stalls without replaying restricted VK',{managed:true,fastTimers:true,vkUnavailable:true,autoSkip:true},async page=>{
     await start(page);await page.waitForFunction(()=>window.__playback.playing);await advance(page,6001);await renewed(page);
-    await advance(page,6001);await page.waitForFunction(()=>window.__playback.error.length>0);
-    await noVk(page);await renewCalls(page,['a','a']);assert.equal(await page.evaluate(()=>window.__playback.buffering),false);
-    assert.equal(await page.evaluate(()=>window.__state.currentTrackId),'a');
-    await advance(page,60000);await renewCalls(page,['a','a']);await noVk(page);
+    await advance(page,6001);await page.waitForFunction(()=>window.__state.currentTrackId==='b'&&window.__playback.playing);
+    await noVk(page);await renewCalls(page,['a','a','b']);
+    assert.equal(await page.evaluate(()=>window.__playback.buffering),false);
+    await advance(page,60000);await renewCalls(page,['a','a','b','b']);await noVk(page);
+    assert.deepEqual(await page.evaluate(()=>window.__resolveCalls.map(item=>item.id)),['a','a','b','b']);
   });
   await run('pause during stall renewal releases the late second grant without starting sound',{managed:true,fastTimers:true,holdSecondResolve:true},async page=>{
     await start(page);await page.waitForFunction(()=>window.__playback.playing);await advance(page,6001);await page.waitForFunction(()=>window.__gates.length===1);

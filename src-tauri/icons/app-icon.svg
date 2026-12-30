@@ -22,8 +22,7 @@
   </defs>
   <rect x="32" y="32" width="960" height="960" rx="236" fill="url(#case)"/>
   <rect x="32" y="32" width="960" height="960" rx="236" fill="url(#halo)"/>
-  <rect x="36" y="36" width="952" height="952" rx="232" stroke="url(#rim)" stroke-width="8"/>
-  <circle cx="512" cy="512" r="338" fill="#07191E" fill-opacity=".24" stroke="url(#rim)" stroke-width="3"/>
+  <circle cx="512" cy="512" r="338" fill="#07191E" fill-opacity=".24"/>
   <circle cx="512" cy="512" r="296" stroke="#C0FFCD" stroke-opacity=".055" stroke-width="2"/>
   <circle cx="512" cy="512" r="254" stroke="#C0FFCD" stroke-opacity=".045" stroke-width="2"/>
   <!-- A waveform opens into the play glyph: original, legible at tray size. -->

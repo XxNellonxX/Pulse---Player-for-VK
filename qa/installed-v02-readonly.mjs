@@ -55,9 +55,25 @@ try {
   const services = await remote.evaluate(() => {
     let runtime;
     window.webpackChunkvkweb?.push([[`pulse-readonly-probe-${Date.now()}`], {}, require => { runtime = require; }]);
-    if (!runtime?.m?.[810213] || !runtime.m[522285] || !runtime.m[640547]) return { available: false };
-    const service = runtime(810213).ensureAudioPageMusicService?.()?.audioOwning;
-    return { available: typeof service?.add === 'function' && typeof service?.delete === 'function' && typeof runtime(522285).MusicAudioIdentity === 'function' && typeof runtime(640547).audioTupleToAudioObject === 'function', accountMatches: Number(service?.currentUserId) === Number(window.vk?.id) };
+    if (!runtime?.m) return { available: false };
+    const find = (name, knownIds) => {
+      for (const id of knownIds) if (Object.prototype.hasOwnProperty.call(runtime.m, id)) {
+        try { if (runtime(id)?.[name]) return runtime(id)[name]; } catch {}
+      }
+      for (const id of Object.keys(runtime.m)) {
+        if (knownIds.includes(id)) continue;
+        let source = ''; try { source = String(runtime.m[id]); } catch {}
+        if (!source.includes(name)) continue;
+        try { if (runtime(id)?.[name]) return runtime(id)[name]; } catch {}
+      }
+      return null;
+    };
+    const ensure = find('ensureAudioPageMusicService', [534171, 810213]);
+    const Identity = find('MusicAudioIdentity', [907939, 522285]);
+    const toAudio = find('audioTupleToAudioObject', [975829, 640547]);
+    if (!ensure || !Identity || !toAudio) return { available: false };
+    const service = ensure()?.audioOwning;
+    return { available: typeof service?.add === 'function' && typeof service?.delete === 'function' && typeof Identity === 'function' && typeof toAudio === 'function', accountMatches: Number(service?.currentUserId) === Number(window.vk?.id) };
   });
   assert.ok(services.available && services.accountMatches, 'Expected VK website music services missing');
   const search = await main.evaluate(async () => {

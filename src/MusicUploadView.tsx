@@ -22,8 +22,8 @@ export function MusicUploadView({ connected, busy, progress, report, onFiles, on
     <div className="import-methods">
       <section className="import-method">
         <div className="import-method-icon"><Upload size={25} /></div>
-        <p className="eyebrow">С КОМПЬЮТЕРА</p><h2>Ваши файлы — в вашей музыке</h2>
-        <p>Выберите файлы. Pulse отправит их в ваш аккаунт VK и проверит добавление в библиотеку.</p>
+        <p className="eyebrow">С КОМПЬЮТЕРА</p><h2>Файлы с компьютера</h2>
+        <p>Выберите аудиофайлы. Pulse отправит их в VK и добавит в библиотеку.</p>
         <button className="primary-button" onClick={onFiles} disabled={busy || !connected}><FileAudio size={17} />Выбрать аудио и загрузить</button>
         <small>MP3 передаётся без перекодирования. FLAC, WAV, M4A и другие аудиоформаты готовятся в MP3 320 кбит/с для VK. Исходные файлы сохраняются.</small>
       </section>

@@ -12,7 +12,12 @@ config/soundcloud-credentials.json
 config/soundcloud-credentials.local.json
 config/pulse-service.json
 src-tauri/target/
-src-tauri/gen/
+# Android project sources live in gen/android and are tracked. Generated
+# output (build dirs, native libraries, generated Kotlin, bundled import
+# tools, local signing files) stays ignored by the nested .gitignore files.
+src-tauri/gen/*
+!src-tauri/gen/android/
+src-tauri/gen/android/app/src/main/assets/import-tools/
 asar-audit-*/
 qa-user-data/
 qa/artifacts/

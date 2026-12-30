@@ -34,7 +34,8 @@ const {normalizeRecordingText,rankSoundCloudCandidates}=await vite.ssrLoadModule
 await vite.close();
 const settings={...state.settings,preferSoundCloud:state.settings?.preferSoundCloud??true,preferExplicit:state.settings?.preferExplicit??true};
 const config=JSON.parse(await readFile(new URL('../config/pulse-service.default.json',import.meta.url),'utf8'));
-const origin=new URL(config.gatewayUrl);assert.equal(origin.protocol,'https:');
+const origin=config.gatewayUrl?new URL(config.gatewayUrl):null;assert.ok(!origin||origin.protocol==='https:');
+assert.ok(!live||origin,'Live managed-gateway search requires an explicitly configured gatewayUrl');
 const snapshot=createHash('sha256').update(raw).digest('hex');
 const own=state.tracks.filter(track=>track.source==='vk'&&track.remote?.inLibrary===true);
 const sample=own.slice(0,limit); // Native library order is VK order; do not sort by imported addedAt.

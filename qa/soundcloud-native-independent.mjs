@@ -10,14 +10,14 @@ import { assertIsolatedNativeBinary } from './assert-isolated-native.mjs';
 
 // Run alone: the QA app identifier owns one Windows WebView2 environment.
 // This never logs in, writes valid provider credentials or accesses a real library.
-// The shipping build now uses the shared service by default. A deliberately
-// direct build (PULSE_GATEWAY_URL empty at compile time) must be tested with
-// PULSE_QA_EXPECT_MANAGED=0; an unexpected route must fail, never auto-adapt.
+// A deliberately managed build can still be tested with
+// PULSE_QA_EXPECT_MANAGED=1. The normal no-key build uses the keyless public
+// web fallback; an unexpected route must fail, never auto-adapt.
 // Valid grants / upstream audio / expired allocated sessions need separate QA.
 // Optional PULSE_QA_CREDENTIALS=invalid|cancel exercises the debug-only file picker
 // using only a private temporary file. Invalid files must never write a keychain entry.
 const exe = process.env.TAURI_QA_EXE || path.join(process.env.LOCALAPPDATA, 'vk-player-build/target/debug/vk-player.exe');
-const expectedRoute = process.env.PULSE_QA_EXPECT_MANAGED ?? '1';
+const expectedRoute = process.env.PULSE_QA_EXPECT_MANAGED ?? '0';
 assert.ok(['0', '1'].includes(expectedRoute), 'PULSE_QA_EXPECT_MANAGED must be 0 or 1');
 const expectManaged = expectedRoute === '1';
 await assertIsolatedNativeBinary(exe);
@@ -117,21 +117,11 @@ try {
 
   await test('actual native bridge reports the expected service route without keys or a signed-in user', async () => {
     const actual = await page.evaluate(async () => ({ provider: await window.desktop.soundCloudStatus(), vk: await window.desktop.getVkStatus(), library: await window.desktop.getState() }));
-    assert.equal(actual.provider.configured, expectManaged); assert.equal(actual.provider.proxy, false);
+    assert.equal(actual.provider.configured, true); assert.equal(actual.provider.proxy, false);
     assert.equal(actual.provider.managed === true, expectManaged);
+    assert.equal(actual.provider.mode, expectManaged ? 'managed' : 'public');
     assert.notEqual(actual.vk.state, 'connected'); assert.equal(actual.library.tracks.length, 0);
     assert.equal(/clientSecret|access_token|Bearer /i.test(JSON.stringify(actual)), false);
-  });
-  if (!expectManaged) await test('no keys reject search and URL resolution promptly with native actionable errors', async () => {
-    const actual = await page.evaluate(async () => {
-      const started = performance.now(), failures = [];
-      for (const call of [() => window.desktop.searchSoundCloud('Fixture Artist Fixture Song'), () => window.desktop.resolveSoundCloudCandidate('https://soundcloud.com/qa-artist/qa-song')]) {
-        try { await call(); failures.push(null); } catch (error) { failures.push(String(error)); }
-      }
-      return { failures, elapsed: performance.now() - started };
-    });
-    assert.equal(actual.failures.length, 2); for (const failure of actual.failures) assert.match(failure || '', /SoundCloud|хранилищ|доступ/i);
-    assert.ok(actual.elapsed < 2000, 'Unconfigured source waited for a network timeout: ' + actual.elapsed);
   });
   await test('guest cannot bind or resolve a nonexistent VK track', async () => {
     const actual = await page.evaluate(async () => {
@@ -164,7 +154,7 @@ try {
   });
   await test('unknown-session cleanup keeps native bridge healthy', async () => {
     await page.evaluate(async () => { await window.desktop.releaseSoundCloud('http://pulse-media.localhost/' + 'a'.repeat(48) + '/0'); await window.desktop.releaseSoundCloud(); });
-    assert.equal((await page.evaluate(() => window.desktop.soundCloudStatus())).configured, expectManaged);
+    assert.equal((await page.evaluate(() => window.desktop.soundCloudStatus())).configured, true);
   });
   await test('actual packaged UI shows the expected connection controls and has no renderer exception', async () => {
     await page.getByRole('button', { name: 'Настройки', exact: true }).click();
@@ -177,8 +167,8 @@ try {
       assert.equal(await page.getByText('Если у вас обычный аккаунт SoundCloud', { exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: 'Проверить доступ', exact: true }).count(), 1);
     } else {
-      await page.getByText('Если у вас обычный аккаунт SoundCloud', { exact: true }).waitFor();
-      await page.getByText(/платная подписка не гарантирует/).waitFor();
+      await page.getByText('Публичный резерв SoundCloud', { exact: true }).waitFor();
+      await page.getByText(/официальный API можно добавить ниже/).waitFor();
       assert.equal(await page.getByLabel('Client Secret', { exact: true }).inputValue(), '');
       assert.equal(await page.getByLabel('Client Secret', { exact: true }).getAttribute('type'), 'password');
     }
@@ -203,7 +193,7 @@ try {
     });
     for (const failure of failures) { assert.ok(failure); assert.equal(/qa-password|qa-user|token=secret/.test(failure), false); }
     assert.deepEqual(await page.evaluate(() => window.desktop.statusCatalogRoute()), before);
-    assert.equal((await page.evaluate(() => window.desktop.soundCloudStatus())).configured, false);
+    assert.equal((await page.evaluate(() => window.desktop.soundCloudStatus())).configured, true);
     // This read-only invalid-write test cannot create a new keyring entry.
     await page.getByRole('button', { name: 'Каталог артистов', exact: true }).click();
     await page.locator('.catalog-route-settings summary').click();
@@ -211,17 +201,6 @@ try {
     assert.equal(await page.getByLabel('Прокси для MusicBrainz', { exact: true }).getAttribute('type'), 'password');
     assert.equal(await page.getByLabel('Client Secret', { exact: true }).count(), 0);
     assert.deepEqual(errors, []);
-  });
-  if (credentialMode) await test('new native verification rejects an unconfigured provider promptly without claiming access', async () => {
-    const result = await page.evaluate(async () => {
-      const started = performance.now();
-      try { return { value: await window.desktop.checkSoundCloudConnection(), elapsed: performance.now() - started }; }
-      catch (cause) { return { failure: String(cause), elapsed: performance.now() - started }; }
-    });
-    assert.ok(result.failure); assert.equal(result.value, undefined);
-    assert.match(result.failure, /SoundCloud|хранилищ|доступ/i);
-    assert.ok(result.elapsed < 2000, 'No-key API check performed a network timeout');
-    assert.equal((await page.evaluate(() => window.desktop.soundCloudStatus())).configured, false);
   });
   if (credentialMode === 'cancel') await test('native file picker cancellation returns null and preserves untouched provider state', async () => {
     const before = await page.evaluate(async () => ({ provider: await window.desktop.soundCloudStatus(), state: await window.desktop.getState() }));

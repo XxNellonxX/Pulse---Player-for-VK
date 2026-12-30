@@ -29,57 +29,61 @@ static TOKEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
-    source_id: String,
-    title: String,
-    artists: Vec<String>,
-    album: String,
-    duration: f64,
-    position: usize,
+    pub source_id: String,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: String,
+    pub duration: f64,
+    pub position: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    isrc: Option<String>,
+    pub isrc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    explicit: Option<bool>,
+    pub explicit: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    artwork: Option<String>,
+    pub artwork: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    added_at: Option<i64>,
+    pub added_at: Option<i64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Collection {
-    service: String,
-    source_id: String,
-    source_url: String,
-    title: String,
-    description: String,
-    artwork: Option<String>,
-    total: Option<usize>,
-    complete: bool,
-    warnings: Vec<String>,
-    entries: Vec<Entry>,
+    pub service: String,
+    pub source_id: String,
+    pub source_url: String,
+    pub title: String,
+    pub description: String,
+    pub artwork: Option<String>,
+    pub total: Option<usize>,
+    pub complete: bool,
+    pub warnings: Vec<String>,
+    pub entries: Vec<Entry>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Descriptor {
-    service: String,
-    source_id: String,
-    source_url: String,
-    title: String,
-    total: Option<usize>,
-    artwork: Option<String>,
+    pub service: String,
+    pub source_id: String,
+    pub source_url: String,
+    pub title: String,
+    pub total: Option<usize>,
+    pub artwork: Option<String>,
 }
+#[cfg(test)]
+pub(super) struct TestEntryFields;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountStatus {
-    configured: bool,
-    connected: bool,
-    message: String,
-    user_name: Option<String>,
+    pub configured: bool,
+    pub connected: bool,
+    pub message: String,
+    pub user_name: Option<String>,
 }
 #[derive(Serialize)]
+#[derive(serde::Deserialize)]
 pub struct ImportStatus {
-    spotify: AccountStatus,
-    yandex: AccountStatus,
+    pub spotify: AccountStatus,
+    pub yandex: AccountStatus,
+    pub soundcloud: crate::soundcloud_owner::Status,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Tokens {
@@ -97,8 +101,8 @@ fn configured_client() -> String {
 fn valid_client(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
-fn keyring() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("ru.vkplayer.desktop.import.spotify", "session")
+fn keyring() -> Result<crate::credential_store::Entry, String> {
+    crate::credential_store::Entry::new("ru.vkplayer.desktop.import.spotify", "session")
         .map_err(|_| "Не удалось открыть защищённое хранилище Spotify.".into())
 }
 fn load_tokens() -> Result<Option<Tokens>, String> {
@@ -106,7 +110,7 @@ fn load_tokens() -> Result<Option<Tokens>, String> {
         Ok(raw) if raw.len() <= 32_768 => serde_json::from_str(&raw).map(Some)
             .map_err(|_| "Сохранённый вход Spotify повреждён. Подключите аккаунт заново.".into()),
         Ok(_) => Err("Сохранённый вход Spotify повреждён.".into()),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(crate::credential_store::Error::NoEntry) => Ok(None),
         Err(_) => Err("Системное хранилище не разрешило прочитать вход Spotify.".into()),
     }
 }
@@ -203,8 +207,14 @@ async fn spotify_get(input: &str, epoch: u64) -> Result<Value, String> {
 
 #[tauri::command]
 pub fn service_import_status() -> Result<ImportStatus, String> {
-    compose_import_status(load_tokens(), &configured_client(), crate::yandex_account_import::status())
+    let app = APP_FOR_STATUS.get().ok_or("Статус аккаунтов доступен в работающем приложении.")?.clone();
+    let mut result = compose_import_status(load_tokens(), &configured_client(), crate::yandex_account_import::status(&app))?;
+    result.soundcloud = crate::soundcloud_owner::soundcloud_owner_status(app);
+    Ok(result)
 }
+static APP_FOR_STATUS: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+pub fn app_handle() -> Result<AppHandle,String> { APP_FOR_STATUS.get().cloned().ok_or("Приложение ещё не готово.".into()) }
+pub fn set_app_handle(actor: AppHandle) { let _ = APP_FOR_STATUS.set(actor); }
 fn compose_import_status(session: Result<Option<Tokens>, String>, client_id: &str, yandex: Value) -> Result<ImportStatus, String> {
     let configured = valid_client(client_id);
     let spotify = match session {
@@ -219,7 +229,7 @@ fn compose_import_status(session: Result<Option<Tokens>, String>, client_id: &st
         Err(message) => AccountStatus { configured, connected: false, message, user_name: None },
     };
     Ok(ImportStatus { spotify, yandex: serde_json::from_value(yandex)
-        .map_err(|_| "Не удалось прочитать статус подключения Яндекс Музыки.")? })
+        .map_err(|_| "Не удалось прочитать статус подключения Яндекс Музыки.")?, soundcloud:crate::soundcloud_owner::Status::default() })
 }
 
 fn random_text() -> String { let mut bytes = [0_u8; 32]; OsRng.fill_bytes(&mut bytes); URL_SAFE_NO_PAD.encode(bytes) }
@@ -228,6 +238,7 @@ impl Drop for ConnectingGuard { fn drop(&mut self) { CONNECTING.store(false, Ord
 
 #[tauri::command]
 pub async fn connect_service_import(app: AppHandle, service: String, client_id: Option<String>) -> Result<ImportStatus, String> {
+    if service == "soundcloud" { crate::soundcloud_owner::connect_soundcloud_owner(app).await?; return service_import_status(); }
     if service == "yandex" {
         crate::yandex_account_import::connect(app).await?;
         return service_import_status();
@@ -312,9 +323,10 @@ fn wait_callback(listener: TcpListener, state: &str, epoch: u64) -> Result<Strin
     Err("Время входа Spotify истекло. Нажмите «Подключить» ещё раз.".into())
 }
 #[tauri::command]
-pub fn cancel_service_import() { GENERATION.fetch_add(1, Ordering::SeqCst); crate::yandex_account_import::cancel(); }
+pub fn cancel_service_import(app: AppHandle) { GENERATION.fetch_add(1, Ordering::SeqCst); crate::soundcloud_owner::cancel_soundcloud_owner(app); crate::yandex_account_import::cancel(); }
 #[tauri::command]
 pub async fn disconnect_service_import(app: AppHandle, service: String) -> Result<ImportStatus, String> {
+    if service == "soundcloud" { crate::soundcloud_owner::disconnect_soundcloud_owner(app).await?; return service_import_status(); }
     if service == "yandex" {
         crate::yandex_account_import::disconnect(app).await?;
         return service_import_status();
@@ -322,11 +334,11 @@ pub async fn disconnect_service_import(app: AppHandle, service: String) -> Resul
     if service != "spotify" { return Err("Неизвестный музыкальный сервис.".into()); }
     GENERATION.fetch_add(1, Ordering::SeqCst);
     let _lock = TOKEN_LOCK.lock().await;
-    match keyring()?.delete_credential() { Ok(()) | Err(keyring::Error::NoEntry) => {}, Err(_) => return Err("Не удалось удалить вход из системного хранилища.".into()) }
+    match keyring()?.delete_credential() { Ok(()) | Err(crate::credential_store::Error::NoEntry) => {}, Err(_) => return Err("Не удалось удалить вход из системного хранилища.".into()) }
     service_import_status()
 }
 
-fn string(value: &Value, key: &str) -> String { value[key].as_str().unwrap_or("").trim().chars().take(2000).collect() }
+pub fn string(value: &Value, key: &str) -> String { value[key].as_str().unwrap_or("").trim().chars().take(2000).collect() }
 fn image(value: &Value) -> Option<String> {
     value.as_array()?.iter().find_map(|value| value["url"].as_str()).filter(|url| Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.username().is_empty() && url.password().is_none())).map(str::to_string)
 }
@@ -344,6 +356,7 @@ fn valid_spotify_id(value: &str) -> bool { value.len() == 22 && value.bytes().al
 
 #[tauri::command]
 pub async fn list_service_playlists(app: AppHandle, service: String) -> Result<Vec<Descriptor>, String> {
+    if service == "soundcloud" { return crate::soundcloud_owner::soundcloud_owner_list(app).await; }
     if service == "yandex" {
         return serde_json::from_value(crate::yandex_account_import::list(app).await?)
             .map_err(|_| "Яндекс вернул некорректный список коллекций.".into());
@@ -438,7 +451,22 @@ async fn spotify_collection(id: &str, epoch: u64) -> Result<Collection, String> 
 fn finish_collection(collection: Collection, epoch: u64) -> Result<Collection, String> { assert_generation(epoch)?; Ok(collection) }
 
 #[derive(Debug, PartialEq)]
-enum PublicSource { Spotify(String), Yandex(String, String) }
+enum PublicSource { Spotify(String), Yandex(String, String), SoundCloud(String) }
+pub fn soundcloud_artwork(value: &Value) -> Option<String> { image(&value["artwork_url"]).or_else(|| image(&value["user"]["avatar_url"])) }
+pub(super) fn soundcloud_entry(raw: &Value, id: String, position: usize) -> Option<Entry> {
+    if id.is_empty() || !id.bytes().all(|ch| ch.is_ascii_digit()) { return None; }
+    let title = string(raw,"title");
+    let artist: Vec<String> = raw["publisher_metadata"]["artist"].as_str().filter(|v| !v.trim().is_empty()).map(|v| vec![v.to_string()]).or_else(|| raw["user"]["username"].as_str().map(|v| vec![v.to_string()])).filter(|v| !v.first().is_none_or(|v| v.trim().is_empty()))?.into_iter().map(|v| v.trim().chars().take(200).collect()).collect();
+    let artwork = soundcloud_artwork(raw).map(|url| url.replace("-large.","-t300x300."));
+    if title.is_empty() { return None; }
+    let duration = raw["full_duration"].as_f64().filter(|v| *v > 0.).or_else(|| raw["duration"].as_f64()).unwrap_or(0.) / 1000.;
+    Some(Entry { source_id:id, title, artists:artist, album:String::new(), duration:if duration.is_finite() && duration > 0. { duration } else { 0. }, position,
+        isrc:raw["publisher_metadata"]["isrc"].as_str().map(str::to_string), explicit:raw["publisher_metadata"]["explicit"].as_bool().or(raw["explicit"].as_bool()), artwork, added_at:None })
+}
+async fn soundcloud_collection(actor: AppHandle, url: String, epoch: u64) -> Result<Collection,String> {
+    let result = crate::soundcloud_owner::soundcloud_owner_collection(actor,&url).await?;
+    assert_generation(epoch)?; Ok(result)
+}
 fn public_source(input: &str) -> Result<PublicSource, String> {
     if input.len() > 4096 { return Err("Ссылка слишком длинная.".into()); }
     let url = Url::parse(input.trim()).map_err(|_| "Вставьте полную HTTPS-ссылку на плейлист.")?;
@@ -490,7 +518,7 @@ fn yandex_entry(raw: &Value, position: usize) -> Option<Entry> {
     let value = raw.get("track").unwrap_or(raw); let title = string(value, "title");
     let id = value["id"].as_str().map(str::to_string).or_else(|| value["id"].as_u64().map(|id| id.to_string()))?;
     let artists: Vec<_> = value["artists"].as_array()?.iter().map(|row| string(row, "name")).filter(|name| !name.is_empty()).take(30).collect();
-    if title.is_empty() || artists.is_empty() { return None; }
+    if title.is_empty() { return None; }
     let version = string(value, "version"); let title = if version.is_empty() { title } else { format!("{title} ({version})") };
     let album = value["albums"].as_array().and_then(|rows| rows.first()).map(|row| string(row, "title")).unwrap_or_default();
     let artwork = yandex_artwork(value["coverUri"].as_str().or_else(|| value["albums"].as_array()?.first()?["coverUri"].as_str()));
@@ -577,6 +605,7 @@ async fn yandex_public_collection(owner: &str, kind: &str, epoch: u64) -> Result
 #[tauri::command]
 pub async fn read_service_playlist(app: AppHandle, url: String) -> Result<Collection, String> {
     let epoch = GENERATION.load(Ordering::SeqCst);
+    if url.starts_with("pulse:soundcloud:") { return soundcloud_collection(app,url,epoch).await; }
     if url == "pulse:spotify:liked" { return spotify_collection("liked", epoch).await; }
     if url.starts_with("pulse:yandex:") {
         return serde_json::from_value(crate::yandex_account_import::read(app, url).await?)
@@ -596,6 +625,7 @@ pub async fn read_service_playlist(app: AppHandle, url: String) -> Result<Collec
             // Fixed HTTPS API origin; no caller-supplied URL or redirect receives credentials.
             yandex_public_collection(&owner, &kind, epoch).await
         }
+        PublicSource::SoundCloud(id) => soundcloud_collection(app,format!("pulse:soundcloud:public:playlists:{id}"),epoch).await,
     }
 }
 

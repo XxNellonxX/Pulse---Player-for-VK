@@ -36,8 +36,8 @@ function fixture({ legacyUrl = masked, legacyDelay = 11000, legacyResult = input
     on() {} loadSource() {} attachMedia() {} destroy() {}
   }
   const api = { async getById() { apiCalls++; return [{ id: 7, owner_id: 101, title: 'Own upload', artist: 'Artist', duration: 120, url: dead }]; } };
-  const runtime = key => key === 217528 ? { ensureDIRootWebContainer: () => ({ resolve: () => api }) } : { AudioApi: 'audio' };
-  runtime.m = { 217528: true, 518943: true };
+  const runtime = key => key === 942698 ? { ensureDIRootWebContainer: () => ({ resolve: () => api }) } : { AudioApi: 'audio' };
+  runtime.m = { 942698: 'function ensureDIRootWebContainer(){}', 848973: 'class AudioApi {}' };
   const player = {
     _impl: { _fixture__createAudio(input) { return { sources: input.sources.flatMap(source => source.url === masked ? [{ url: good, format: 'mp3' }] : [source]) }; } },
     _ensureHasURL(input) { legacyCalls++; return new Promise(resolve => later(() => resolve(legacyResult(input)), legacyDelay)); },

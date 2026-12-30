@@ -145,8 +145,10 @@
     let hasPlayed = false;
     let initialPlayBudget = null;
     let equalizerSettings = { enabled: false, bands: Array(10).fill(0), preamp: 0 };
+    let visualizerEnabled = false;
     let equalizerGraph = null;
     let equalizerError = null;
+    let visualizerError = null;
     let equalizerSafe = false;
     const corsProbes = new Map();
     const mediaPosition = () => Number.isFinite(media?.currentTime) ? media.currentTime : resumePosition;
@@ -177,6 +179,7 @@
     function cancelWaiting() { for (const cancel of [...waiting]) cancel(); }
     function disposeMedia() {
       equalizerGraph?.destroy(); equalizerGraph = null; equalizerSafe = false;
+      equalizerError = null; visualizerError = null;
       for (const off of attached.splice(0)) off();
       if (hls) { try { hls.destroy(); } catch { /* release best effort */ } hls = null; }
       if (media) {
@@ -247,9 +250,14 @@
     }
     async function applyEqualizer(deadline = Date.now() + 1500, attempt = null) {
       const target = media;
-      if (!target) { equalizerError = null; return; }
-      if (!equalizerSettings.enabled && !equalizerGraph) { equalizerError = null; return; }
-      if (!equalizerSafe && !equalizerGraph) { equalizerError = 'Эквалайзер недоступен для этого источника VK. Трек играет без обработки; новые настройки применятся к следующему доступному треку.'; return; }
+      if (!target) { equalizerError = null; visualizerError = null; return; }
+      const wanted = equalizerSettings.enabled || visualizerEnabled;
+      if (!wanted && !equalizerGraph) { equalizerError = null; visualizerError = null; return; }
+      if (!equalizerSafe && !equalizerGraph) {
+        equalizerError = equalizerSettings.enabled ? 'Эквалайзер недоступен для этого источника VK. Трек играет без обработки; новые настройки применятся к следующему доступному треку.' : null;
+        visualizerError = visualizerEnabled ? 'Живой визуализатор недоступен для этого потока.' : null;
+        return;
+      }
       try {
         if (!equalizerGraph) {
           if (typeof w.__PULSE_CREATE_EQUALIZER__ !== 'function') throw failure('Эквалайзер не загрузился. Перезапустите Pulse.');
@@ -262,21 +270,24 @@
           if (timeout <= 0) throw failure('Эквалайзер не запустился.');
           return timeout;
         };
-        if (equalizerSettings.enabled) {
+        if (wanted) {
           const timeout = Math.min(1500, remaining());
           await bounded(graph.prepare(), timeout, generation, 'Эквалайзер не запустился.', attempt);
         }
         checkScope(attempt, generation);
         if (media !== target || graph !== equalizerGraph) return;
         const timeout = remaining();
-        graph.apply(equalizerSettings);
+        graph.apply({ ...equalizerSettings, visualizer: visualizerEnabled });
         await bounded(graph.resume(), timeout, generation, 'Эквалайзер не запустился.', attempt);
         checkScope(attempt, generation);
-        if (media === target) equalizerError = null;
+        if (media === target) { equalizerError = null; visualizerError = null; }
       } catch {
         if (attempt?.closed) throw attempt.error;
         if (media === target && equalizerGraph && !equalizerGraph.connected) { equalizerGraph.destroy(); equalizerGraph = null; }
-        if (media === target) equalizerError = 'Эквалайзер недоступен в этом окне. Трек играет без обработки.';
+        if (media === target) {
+          equalizerError = equalizerSettings.enabled ? 'Эквалайзер недоступен в этом окне. Трек играет без обработки.' : null;
+          visualizerError = visualizerEnabled ? 'Живой визуализатор недоступен для этого источника.' : null;
+        }
       }
     }
     async function prepareCandidate(source, generation, timeout, attempt) {
@@ -287,7 +298,7 @@
         return value;
       };
       checkScope(attempt, generation);
-      const readable = equalizerSettings.enabled ? await allowsEqualizer(source, generation, deadline, attempt) : false;
+      const readable = equalizerSettings.enabled || visualizerEnabled ? await allowsEqualizer(source, generation, deadline, attempt) : false;
       checkScope(attempt, generation);
       remaining();
       const target = new w.Audio();
@@ -377,7 +388,7 @@
           remaining();
           disposeMedia();
           promoted = true; attempt.waiting.delete(discard);
-          media = target; hls = engine; equalizerSafe = readable; equalizerError = null;
+          media = target; hls = engine; equalizerSafe = readable; equalizerError = null; visualizerError = null;
           target.volume = currentVolume;
           listen(target, 'playing', () => { if (!desired) target.pause(); else { buffering = false; ended = false; hasPlayed = true; lastProgressAt = Date.now(); } }, generation);
           listen(target, 'waiting', () => { observedPosition = position(); buffering = desired; }, generation);
@@ -693,7 +704,7 @@
         initialPlayBudget = null;
         desired = true; ended = false; error = null; buffering = target.readyState < 3;
         try {
-          if (equalizerSettings.enabled || equalizerGraph) await applyEqualizer(Math.min(deadline, Date.now() + 1500));
+          if (equalizerSettings.enabled || visualizerEnabled || equalizerGraph) await applyEqualizer(Math.min(deadline, Date.now() + 1500));
           if (!isCurrent(generation) || action !== revision || !desired || media !== target) throw cancelled();
           const remaining = deadline - Date.now();
           if (remaining <= 0) throw failure('Воспроизведение VK не началось. Повторите запуск.');
@@ -737,11 +748,17 @@
         currentVolume = Math.max(0, Math.min(1, value));
         if (media) media.volume = currentVolume;
       },
-      async equalizer(value) {
+      async equalizer(value, visualizer) {
         const bands = Array.isArray(value?.bands) && value.bands.length === 10 ? value.bands : [];
         equalizerSettings = { enabled: value?.enabled === true, bands: Array.from({ length: 10 }, (_, index) => typeof bands[index] === 'number' && Number.isFinite(bands[index]) ? Math.max(-12, Math.min(12, bands[index])) : 0), preamp: typeof value?.preamp === 'number' && Number.isFinite(value.preamp) ? Math.max(-12, Math.min(0, value.preamp)) : 0 };
+        if (typeof visualizer === 'boolean') visualizerEnabled = visualizer;
         await applyEqualizer();
-        return { equalizerEnabled: Boolean(equalizerGraph?.active), equalizerError };
+        return { equalizerEnabled: Boolean(equalizerGraph?.active), equalizerError, visualizerActive: Boolean(equalizerGraph?.visualizing), visualizerError };
+      },
+      spectrum() {
+        if (destroyed || !account || !isCurrent(epoch)) return null;
+        if (!visualizerEnabled || !equalizerGraph?.visualizing) return null;
+        return equalizerGraph.spectrum(24);
       },
       read() {
         if (!destroyed && account && !isCurrent(epoch)) { invalidate(); error = 'Сеанс VK изменился. Подключите аккаунт заново.'; account = 0; }
@@ -759,7 +776,8 @@
         const range = buffered.find(([start, end]) => start <= current + .05 && end > current);
         const bufferedAhead = range ? Math.max(0, range[1] - current) : 0;
         const network = error ? 'error' : w.navigator?.onLine === false && desired ? 'offline' : recovering ? 'recovering' : !media ? (buffering ? 'loading' : 'idle') : buffering && desired ? (ready && hasPlayed ? 'stalled' : 'loading') : media.readyState >= 3 || bufferedAhead > .25 ? 'ready' : media.networkState === 2 ? 'loading' : 'idle';
-        return { playing: Boolean(!recovering && media && desired && !media.paused && !media.ended), buffering: buffering || recovering, recovering, seeking: Boolean(media?.seeking), position: current, duration, buffered, bufferedAhead, network, ended, error, equalizerEnabled: Boolean(equalizerGraph?.active), equalizerError };
+        const spectrum = visualizerEnabled && equalizerGraph?.visualizing ? equalizerGraph.spectrum(24) : null;
+        return { playing: Boolean(!recovering && media && desired && !media.paused && !media.ended), buffering: buffering || recovering, recovering, seeking: Boolean(media?.seeking), position: current, duration, buffered, bufferedAhead, network, ended, error, equalizerEnabled: Boolean(equalizerGraph?.active), equalizerError, visualizerActive: Boolean(equalizerGraph?.visualizing), visualizerError, spectrum };
       },
       destroy() { invalidate(); destroyed = true; error = null; },
     };

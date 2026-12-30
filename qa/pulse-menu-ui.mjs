@@ -1,0 +1,29 @@
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+const base='http://127.0.0.1:5193';
+const browser=await chromium.launch({channel:'msedge',headless:true}); const page=await browser.newPage({viewport:{width:1440,height:900}}); const errors=[]; page.on('pageerror',e=>errors.push(e.message));
+const state={version:1,tracks:Array.from({length:24},(_,i)=>({id:`qa-${i}`,title:`Проверка меню ${i}`,artist:'Pulse',album:'',duration:180+i,source:'local',addedAt:Date.now()-i,available:true,url:'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='})),playlists:[],queue:[],history:[],currentTrackId:'qa-0',position:0,settings:{theme:'dark',palette:'graphite',accent:'#bdff62',style:'minimal',density:'comfortable',textScale:1,reducedMotion:false,volume:.54,repeat:'off',shuffle:false,closeToTray:false,autoplay:false,autoSkip:true,visualizerEnabled:true,equalizer:{enabled:false,preamp:0,bands:[0,0,0,0,0,0,0,0,0,0]}}};
+await page.addInitScript(v=>localStorage.setItem('pulse-preview',JSON.stringify(v)),state);
+await page.goto(base); await page.getByRole('button',{name:'Моя музыка',exact:true}).waitFor();
+const row=page.locator('.track-row').nth(1);
+const before=await row.evaluate(el=>({y:el.getBoundingClientRect().y,h:el.getBoundingClientRect().height}));
+await row.hover(); await page.waitForTimeout(230); const after=await row.evaluate(el=>({y:el.getBoundingClientRect().y,h:el.getBoundingClientRect().height})); assert.deepEqual(after,before);
+const top=await row.boundingBox(); assert(top);
+await page.mouse.click(top.x+260,top.y+30,{button:'right'});
+const menu=page.locator('.pulse-menu[role=menu]:visible'); await menu.waitFor(); assert.equal(await menu.getAttribute('role'),'menu'); assert.ok(await menu.evaluate(el=>el.parentElement===document.body));
+const mb=await menu.boundingBox(); assert(mb); assert(mb.y>=0 && mb.x+mb.width<=1440 && mb.y+mb.height<=900);
+const alpha=await menu.evaluate(el=>{const color=getComputedStyle(el).backgroundColor;return color.startsWith('color(srgb')?(color.includes('/')?color.split('/').at(-1)?.replace(')', '').trim():'1'):color.endsWith(', 1)')?'1':color});
+assert.equal(alpha,'1');
+assert.equal(await menu.evaluate(el=>el.parentElement===document.body),true);
+await page.screenshot({path:'qa/immersion-visual/context-menu-1440.png'});
+await page.keyboard.press('ArrowDown'); assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),'Добавить в очередь'); await page.keyboard.press('Escape'); assert.equal(await menu.count(),0);
+await row.getByRole('button',{name:'Дополнительные действия'}).click(); await menu.waitFor(); assert.equal(await row.locator('.context-menu').count(),0); await page.keyboard.press('Escape');
+await page.locator(".page-header, .main-content").first().click({position:{x:8,y:8},button:"right"}); const outer=page.locator('#pulse-page-menu:visible'); await outer.waitFor(); await page.keyboard.press('ArrowDown'); assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),'Искать в моей музыке'); await page.keyboard.press('Escape'); assert.equal(await menu.count(),0);
+await page.locator('#global-search').click({button:'right'}); await menu.waitFor(); assert.equal(await menu.locator('button').count(),4); await page.screenshot({path:'qa/immersion-visual/text-menu-1440.png'}); await page.keyboard.press('Escape');
+for(const palette of ['glass','y2k','contrast','aurora']) { await page.evaluate(palette=>document.documentElement.setAttribute('data-palette',palette),palette); await page.locator('.main-content').first().click({position:{x:4,y:4},button:'right'}); await outer.waitFor(); const a=await outer.evaluate(el=>getComputedStyle(el).backgroundColor); assert(a.endsWith(', 1)')||a.startsWith('color(srgb')&&!a.includes('/'),`${palette}: ${a}`); await page.keyboard.press('Escape'); }
+await page.evaluate(()=>document.documentElement.setAttribute('data-palette','graphite'));
+for(const width of [1440,1120,1000,920,880,720]){await page.setViewportSize({width,height:920}); await page.locator('.volume-control').hover(); await page.waitForTimeout(160); const boxes=await page.locator('.volume-slider, .volume-button, .focus-button, .queue-button').evaluateAll(es=>es.map(el=>({n:el.className,b:(()=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()}))); console.log('VOLUME',width,JSON.stringify(boxes)); const slider=boxes[0].b, button=boxes[2].b; const overlap=slider[0]<button[0]+button[2] && slider[0]+slider[2]>button[0] && slider[1]<button[1]+button[3] && slider[1]+slider[3]>button[1]; assert.equal(overlap,false,`volume hits focus button at ${width}`); assert(slider[0]>=0 && slider[0]+slider[2]<=width && slider[1]>=0); }
+await page.setViewportSize({width:1440,height:900}); await page.getByRole('button',{name:'Настройки',exact:true}).click(); assert.equal(await page.getByRole('button',{name:'Настроение',exact:true}).count(),0,'the mood tab is removed from settings'); assert.equal(await page.locator('.settings-nav button').filter({hasText:'Источники музыки'}).count(),1); await page.screenshot({path:'qa/immersion-visual/settings-1440.png'});
+await page.getByRole('button',{name:'Источники музыки',exact:true}).click(); await page.screenshot({path:'qa/immersion-visual/sc-sources-1440.png'}); assert.ok(await page.getByRole('button',{name:'Искать в SoundCloud'}).isVisible());
+await page.getByRole('button',{name:'Искать в SoundCloud'}).click(); await page.locator('#global-search').waitFor(); assert.equal(await page.locator('#global-search').evaluate(el=>document.activeElement===el),true); assert.equal(await page.locator('.search-scope button.active').innerText(),'SoundCloud'); await page.screenshot({path:'qa/immersion-visual/sc-search-1440.png'});
+assert.deepEqual(errors,[]); console.log('PASS menu, focus, viewport, volume, settings, soundcloud navigation'); await browser.close();

@@ -450,9 +450,9 @@ fn proxy_configuration(value: &str) -> Result<RouteConfiguration, String> {
     })
 }
 
-fn route_entry(app: &AppHandle) -> Result<keyring::Entry, String> {
+fn route_entry(app: &AppHandle) -> Result<crate::credential_store::Entry, String> {
     let key = crate::data_dir(app).to_string_lossy().into_owned();
-    keyring::Entry::new("ru.vkplayer.desktop.musicbrainz", &key)
+    crate::credential_store::Entry::new("ru.vkplayer.desktop.musicbrainz", &key)
         .map_err(|_| "Хранилище настроек маршрута каталога недоступно.".into())
 }
 
@@ -466,7 +466,7 @@ fn read_route(app: &AppHandle) -> Result<RouteConfiguration, String> {
                 .map_err(|_| "Сохранённый маршрут каталога повреждён. Укажите его заново.")?;
             proxy_configuration(stored.proxy.as_deref().unwrap_or_default())
         }
-        Err(keyring::Error::NoEntry) => Ok(RouteConfiguration { proxy: None }),
+        Err(crate::credential_store::Error::NoEntry) => Ok(RouteConfiguration { proxy: None }),
         Err(_) => Err("Система не разрешила прочитать сохранённый маршрут каталога.".into()),
     }
 }

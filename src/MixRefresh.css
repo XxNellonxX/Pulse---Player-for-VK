@@ -1,0 +1,126 @@
+/* Mode navigation, rating controls and the library action share one quiet surface. */
+.mix-view .mix-modes {
+  display: inline-grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  margin: 12px 0 22px;
+  border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg) 32%, transparent);
+  box-shadow: inset 0 1px color-mix(in srgb, var(--text) 4%, transparent);
+}
+:root[data-palette] .mix-view .mix-modes > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 11px;
+  row-gap: 3px;
+  min-width: 0;
+  padding: 12px 18px 12px 14px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  transform: none;
+  transition: color .16s ease, background-color .16s ease, box-shadow .16s ease;
+}
+.mix-view .mix-modes > button > svg,
+:root[data-palette] .mix-view .mix-modes > button > svg {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  color: inherit;
+}
+.mix-view .mix-modes > button > strong {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 620;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+}
+.mix-view .mix-modes > button > span {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: normal;
+}
+:root[data-palette] .mix-view .mix-modes > button:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
+:root[data-palette] .mix-view .mix-modes > button.active,
+:root[data-palette] .mix-view .mix-modes > button.active:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--panel-2) 93%, var(--accent));
+  border-color: color-mix(in srgb, var(--text) 12%, transparent);
+  box-shadow: 0 3px 9px #00000016, inset 0 1px #ffffff12;
+}
+:root[data-palette] .mix-view .mix-modes > button.active > svg { color: var(--accent-fg, var(--accent)); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.mix-view .mix-modes > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Text filters read as navigation. Only the active option owns a filled shape. */
+.mix-view .mix-taste-filters { gap: 18px; padding: 0; border: 0; border-radius: 0; background: none; }
+.mix-view .mix-taste-filters button {
+  position: relative;
+  min-height: 30px;
+  padding: 5px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 1;
+}
+.mix-view .mix-taste-filters button:hover { color: var(--text); background: transparent; }
+.mix-view .mix-taste-filters button[aria-pressed=true] {
+  color: var(--text);
+  background: transparent;
+  box-shadow: none;
+  font-weight: 600;
+}
+.mix-view .mix-taste-filters button[aria-pressed=true]::after {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-fg, var(--accent));
+}
+.mix-view .mix-taste-filters button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+
+/* Each row has two clear feedback controls. Filled star means a saved positive rating. */
+.mix-entry { grid-template-columns: minmax(0,1fr) auto; column-gap: 6px; padding-right: 7px; }
+.mix-view .mix-entry .mix-row-taste { gap: 2px; padding-left: 4px; }
+.mix-view .mix-entry .mix-row-taste button { width: 30px; height: 30px; border-radius: 9px; }
+.mix-view .mix-entry .mix-row-taste button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 12%, var(--panel-2)); }
+.mix-view .mix-entry .mix-row-taste button[aria-label^='Скрыть']:hover { color: var(--text); }
+.mix-view .mix-entry .mix-row-taste button[aria-label^='Скрыть'][aria-pressed=true] { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); border-color: transparent; }
+.mix-view .mix-row-taste button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mix-view .track-saved { color: var(--accent-fg, var(--accent)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+@media (max-width: 700px) {
+  .mix-view .mix-modes { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; }
+  .mix-view .mix-modes > button { padding: 10px 8px; column-gap: 7px; }
+  .mix-view .mix-modes > button > span { font-size: 10px; }
+}
+@media (max-width: 420px) { .mix-view .mix-modes { grid-template-columns: 1fr; } }
+.mix-view .mix-taste-filters button, .mix-view .mix-row-taste button { transition-property: color, background-color, box-shadow; }

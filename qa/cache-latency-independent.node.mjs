@@ -28,10 +28,12 @@ function fixture({ getById, route, player = {} } = {}) {
   window.top = window;
   if (getById) {
     const audio = { getById(params) { apiRequests.push(params); return getById(params); } };
-    const runtime = key => key === 217528
+    const runtime = key => key === 942698
       ? { ensureDIRootWebContainer: () => ({ resolve: () => audio }) }
       : { AudioApi: 'audio' };
-    runtime.m = { 217528: true, 518943: true };
+    // Webpack exposes lazy module factories; the adapter identifies the audio
+    // services by their exported names when VK renumbers module ids.
+    runtime.m = { 942698: 'function ensureDIRootWebContainer(){}', 848973: 'class AudioApi {}' };
     window.webpackChunkvkweb = { push: chunk => chunk[2](runtime) };
   }
   const direct = installDirectFixture(window);

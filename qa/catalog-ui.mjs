@@ -120,7 +120,7 @@ try {
   await view.getByRole('heading', { name: 'Группа крови', exact: true }).waitFor();
   await view.locator('.catalog-release').first().getByRole('button', { name: 'Найти в VK', exact: true }).click();
   assert.equal(await page.locator('#global-search').inputValue(), 'Кино Группа крови');
-  assert.equal(await page.getByRole('button', { name: 'Вся музыка VK', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('button', { name: 'VK', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.catalog-view').count(), 0, 'Release search must navigate into the real global VK search');
   await page.locator('.history-buttons').getByRole('button', { name: 'Назад', exact: true }).click();
   await view.getByRole('heading', { name: 'Группа крови', exact: true }).waitFor();

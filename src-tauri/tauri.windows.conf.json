@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Pulse",
+        "width": 1320,
+        "height": 760,
+        "center": true,
+        "minWidth": 960,
+        "minHeight": 620,
+        "backgroundColor": "#0c0d0f",
+        "decorations": false,
+        "shadow": true
+      }
+    ]
+  },
+  "bundle": {
+    "resources": {
+      "resources/Dnik-Bypass/": "dnik-bypass/"
+    }
+  }
+}

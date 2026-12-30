@@ -13,21 +13,13 @@ export function shouldSearchSoundCloud(track: Track, settings: Pick<AppSettings,
   // under the user's preference; it does not classify uploads or relax identity.
   const catalogLinked = track.artistCard === 'present' || track.artistRefs?.some(ref => ref.id.trim())
   return track.source === 'vk' && settings.preferSoundCloud && (
-    failed || !track.available || !catalogLinked || settings.preferExplicit
+    failed || !track.available || !catalogLinked
   )
 }
-/** A content rating/explicit title is evidence, never an audio fingerprint.
- * Keep unknown uploads usable for broken VK records without calling them
- * uncensored, and never automatically choose a known clean alternative. */
-export function playbackSoundCloudMatches(track: Track, candidates: readonly SoundCloudCandidate[], settings: Pick<AppSettings, 'preferExplicit'>, failed = false) {
-  const exact = rankSoundCloudCandidates(track, candidates, { preferExplicit: settings.preferExplicit, allowExplicitUpgrade: settings.preferExplicit }).candidates.filter(item => item.quality === 'exact');
-  if (!settings.preferExplicit) return exact;
-  const explicit = exact.filter(item => item.censorship === 'explicit');
-  const catalogLinked = track.artistCard === 'present' || track.artistRefs?.some(ref => ref.id.trim());
-  // A healthy catalog recording needs positive explicit evidence before an
-  // automatic replacement. Lack of a rating is not an uncensored upgrade.
-  if (explicit.length || catalogLinked && track.available && !failed) return explicit;
-  return exact.filter(item => item.censorship !== 'clean');
+/** Match recording identity without requesting a different content edition.
+ * A legacy profile's removed preference must not reject ordinary recordings. */
+export function playbackSoundCloudMatches(track: Track, candidates: readonly SoundCloudCandidate[], _settings: Pick<AppSettings, 'preferExplicit'>, _failed = false) {
+  return rankSoundCloudCandidates(track, candidates, { preferExplicit: false }).candidates.filter(item => item.quality === 'exact');
 }
 /** Returns only a saved source or one unique strict metadata match. */
 export async function soundCloudSource(track: Track, settings: AppSettings, signal: AbortSignal, failed = false, onManaged?: (managed: boolean) => void) {
@@ -108,7 +100,10 @@ async function resolveSource(track: Track, settings: AppSettings, signal: AbortS
     }
   }
   if (!binding) return null
-  onManaged?.(status.managed === true)
+  // Every remote SoundCloud route needs the same bounded progress watchdog.
+  // Direct and public fallback streams can stall just like a managed gateway,
+  // so the playback layer treats all of them as renewable network sources.
+  onManaged?.(true)
   const source = await api.resolveSoundCloud(track.id)
   if (signal.aborted) {
     releaseSoundCloudSource(source.url)
