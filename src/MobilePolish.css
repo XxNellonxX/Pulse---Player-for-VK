@@ -9,7 +9,7 @@
   /* The floating desktop rail becomes a full-height touch drawer. */
   :root[data-palette] .sidebar {
     position: fixed; inset: 0 auto 0 0; z-index: 40; width: min(86vw, 328px); height: 100dvh; margin: 0;
-    padding: calc(12px + env(safe-area-inset-top)) 10px calc(12px + env(safe-area-inset-bottom)) 12px;
+    padding: calc(12px + var(--safe-top)) 10px calc(12px + var(--safe-bottom)) 12px;
     border-radius: 0 26px 26px 0; transform: translateX(-108%); visibility: hidden;
     transition: transform .25s var(--ease-out), visibility .25s; box-shadow: 30px 0 80px #0008;
   }
@@ -22,17 +22,38 @@
 
   .main-content { flex: 1 1 100%; width: 100%; max-width: 100%; height: 100dvh; min-width: 0; }
   :root[data-palette] .topbar {
-    height: calc(58px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0; gap: 8px;
+    height: calc(58px + var(--safe-top)); padding: var(--safe-top) 12px 0; gap: 8px;
     background: color-mix(in srgb, var(--bg) 78%, transparent); backdrop-filter: blur(24px) saturate(1.2);
   }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  :root[data-palette] .topbar { background: rgba(10, NaN, -11, NaN); }
+}
+/* @legacy-fallback-end */
+
+
   .topbar::after { left: 12px; right: 12px; }
   .history-buttons, .topbar-actions { display: none !important; }
   .topbar .menu-button { display: grid; flex: none; width: 40px; height: 40px; border: 1px solid color-mix(in srgb, var(--text) 9%, transparent); border-radius: 13px; background: color-mix(in srgb, var(--panel) 72%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .topbar .menu-button { border: 1px solid rgba(var(--text-rgb), 0.09); background: rgba(var(--panel-rgb), 0.72); }
+}
+/* @legacy-fallback-end */
+
+
   .topbar-search { flex: 1; max-width: none; height: 40px; margin: 0; padding: 0 12px; border-radius: 13px; background: color-mix(in srgb, var(--panel) 76%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .topbar-search { background: rgba(var(--panel-rgb), 0.76); }
+}
+/* @legacy-fallback-end */
+
+
   .topbar-search kbd { display: none; }
 
   .content-scroll { height: auto; min-height: 0; padding: 0 !important; scrollbar-gutter: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
-  :root[data-palette] .page-content, .page-content { width: 100%; max-width: 100%; margin: 0; padding: 18px 14px calc(var(--player) + 40px + env(safe-area-inset-bottom)) !important; }
+  :root[data-palette] .page-content, .page-content { width: 100%; max-width: 100%; margin: 0; padding: 18px 14px calc(var(--player) + 40px + var(--safe-bottom)) !important; }
   .page-heading { align-items: stretch; flex-direction: column; gap: 14px; margin-bottom: 20px; }
   .page-heading > div:first-child { min-width: 0; }
   .page-heading h1, .settings-intro h1 { font-size: clamp(30px, 9vw, 38px); line-height: 1.02; overflow-wrap: anywhere; }
@@ -59,13 +80,20 @@
 
   /* One calm player: artwork, title and three actions above transport and waveform. */
   :root { --player: 158px; }
-  .player-wrap { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .player-wrap { left: 8px; right: 8px; bottom: calc(8px + var(--safe-bottom)); }
   :root[data-palette] .player-bar {
     grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 8px 7px;
     height: auto; min-height: 0; padding: 12px 12px 10px; border-radius: 24px;
     background: linear-gradient(145deg, color-mix(in srgb, var(--panel) 88%, transparent), color-mix(in srgb, var(--panel-2) 78%, transparent));
     box-shadow: 0 22px 58px #0007, inset 0 1px #ffffff18; backdrop-filter: blur(28px) saturate(1.24);
   }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  :root[data-palette] .player-bar { background: linear-gradient(145deg, rgba(var(--panel-rgb), 0.88), rgba(var(--panel-2-rgb), 0.78)); }
+}
+/* @legacy-fallback-end */
+
+
   .now-playing { grid-column: 1; grid-row: 1; gap: 10px; }
   .now-cover-button, .now-cover { width: 48px; height: 48px; border-radius: 14px; }
   .now-meta { gap: 2px; }
@@ -74,6 +102,13 @@
   .player-options { grid-column: 2; grid-row: 1; justify-self: end; gap: 3px; }
   .player-options .focus-button, .player-options .volume-control { display: none !important; }
   .player-options > .player-button, .player-options .queue-button { width: 38px; height: 38px; min-height: 38px; padding: 0; justify-content: center; border: 1px solid color-mix(in srgb, var(--text) 7%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--panel-2) 58%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .player-options > .player-button, .player-options .queue-button { border: 1px solid rgba(var(--text-rgb), 0.07); background: rgba(var(--panel-2-rgb), 0.58); }
+}
+/* @legacy-fallback-end */
+
+
   .queue-button b { display: none; }
   .player-controls { grid-column: 1 / -1; grid-row: 2; order: initial; gap: 1px; min-width: 0; }
   .transport { gap: 12px; }
@@ -85,19 +120,33 @@
   .buffer-status { font-size: 9px; }
   .player-info, .player-error { max-width: calc(100vw - 36px); margin-bottom: 7px; padding: 9px 12px; font-size: 11px; }
 
-  .queue-panel { top: auto; left: 8px; right: 8px; bottom: calc(var(--player) + 18px + env(safe-area-inset-bottom)); width: auto; height: min(68dvh, 620px); padding: 18px 11px 12px; border: 1px solid color-mix(in srgb, var(--text) 11%, transparent); border-radius: 24px; transform: translateY(115%); }
+  .queue-panel { top: auto; left: 8px; right: 8px; bottom: calc(var(--player) + 18px + var(--safe-bottom)); width: auto; height: min(68dvh, 620px); padding: 18px 11px 12px; border: 1px solid color-mix(in srgb, var(--text) 11%, transparent); border-radius: 24px; transform: translateY(115%); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .queue-panel { border: 1px solid rgba(var(--text-rgb), 0.11); }
+}
+/* @legacy-fallback-end */
+
+
   .queue-panel.open { transform: translateY(0); }
   .queue-list { max-height: calc(100% - 96px); }
-  .notification-stack, .toast { left: 12px; right: 12px; bottom: calc(var(--player) + 22px + env(safe-area-inset-bottom)); }
+  .notification-stack, .toast { left: 12px; right: 12px; bottom: calc(var(--player) + 22px + var(--safe-bottom)); }
   .notification-card, .toast { width: auto; max-width: none; }
 
-  .modal-card, .playlist-composer, .artist-view, .mix-view, .catalog-view { max-width: calc(100vw - 20px); max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border-radius: 22px; }
+  .modal-card, .playlist-composer, .artist-view, .mix-view, .catalog-view { max-width: calc(100vw - 20px); max-height: calc(100dvh - 20px - var(--safe-top) - var(--safe-bottom)); border-radius: 22px; }
   .settings-layout { max-width: 100%; }
   .settings-intro { margin-bottom: 18px; }
   .settings-body { gap: 16px; }
   .settings-nav { display: flex; overflow-x: auto; flex-wrap: nowrap; gap: 6px; padding-bottom: 4px; scrollbar-width: none; }
   .settings-nav::-webkit-scrollbar { display: none; }
   .settings-nav button { flex: none; min-height: 38px; padding: 0 11px; border: 1px solid color-mix(in srgb, var(--text) 7%, transparent); border-radius: 11px; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .settings-nav button { border: 1px solid rgba(var(--text-rgb), 0.07); }
+}
+/* @legacy-fallback-end */
+
+
   .settings-nav button > svg:last-child { display: none; }
   .settings-content { min-width: 0; }
   .setting-card, .setting-toggle, .account-card, .about-card { padding: 15px; border-radius: 16px; }

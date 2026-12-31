@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ChevronRight, ListMusic, LoaderCircle, Pause, Share2, Play, RefreshCw, SkipBack, SkipForward, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ListMusic, LoaderCircle, Pause, Play, RefreshCw, Repeat, Repeat1, Share2, Shuffle, SkipBack, SkipForward, TextQuote, X } from 'lucide-react'
 import type { Track } from './shared/contracts'
 import { activeLyricGroup, lyricsProviderLabel, parseLyrics, type ActiveLyricGroup } from './shared/lyrics'
 import { normalizeSpectrum, PulseBeatTracker } from './shared/audioRhythm'
@@ -12,7 +12,8 @@ import './PulseScene.css'
 type Props = {
   open: boolean; current?: Track | null; queue: Track[]; playing: boolean; buffering: boolean; position: number; duration: number
   focusLyrics?: boolean; onShare?: () => void;
-  buffered?: BufferedRange[]; bufferedAhead?: number; network?: PlaybackNetwork; getSpectrum: () => number[] | null; visualizerEnabled: boolean
+  buffered?: BufferedRange[]; bufferedAhead?: number; network?: PlaybackNetwork; getSpectrum: () => number[] | null
+  shuffle?: boolean; repeat?: 'off' | 'all' | 'one'; onShuffle?: () => void; onRepeat?: () => void; onQueue?: () => void
   onClose: () => void; onToggle: () => void; onPrevious: () => void; onNext: () => void; onSeek: (position: number) => void
   onArtist: () => void; onSelect: (track: Track) => void
 }
@@ -24,9 +25,9 @@ const lyricClock = (seconds: number) => {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
-export function PulseScene({ open, focusLyrics = false, onShare, current, queue, playing, buffering, position, duration, buffered, bufferedAhead, network, getSpectrum, visualizerEnabled, onClose, onToggle, onPrevious, onNext, onSeek, onArtist, onSelect }: Props) {
+export function PulseScene({ open, focusLyrics = false, onShare, current, queue, playing, buffering, position, duration, buffered, bufferedAhead, network, getSpectrum, shuffle = false, repeat = 'off', onShuffle, onRepeat, onQueue, onClose, onToggle, onPrevious, onNext, onSeek, onArtist, onSelect }: Props) {
   const panel = useRef<HTMLElement>(null), closeButton = useRef<HTMLButtonElement>(null)
-  const scene = useRef<HTMLDivElement>(null), lyricsScroll = useRef<HTMLDivElement>(null)
+  const scene = useRef<HTMLDivElement>(null), lyricsScroll = useRef<HTMLDivElement>(null), lyricsPanel = useRef<HTMLElement>(null)
   const lineNodes = useRef<Array<HTMLParagraphElement | null>>([])
   const activeGroup = useRef(-2)
   const anchor = useRef({ base: 0, at: 0, playing: false })
@@ -54,7 +55,10 @@ export function PulseScene({ open, focusLyrics = false, onShare, current, queue,
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const previous = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    const focusTimer = setTimeout(() => closeButton.current?.focus(), 40)
+    const focusTimer = setTimeout(() => {
+      const candidates = [...(panel.current?.querySelectorAll<HTMLButtonElement>('.scene-mobile-down, .scene-close') || [])]
+      ;(candidates.find(node => node.offsetParent !== null) || closeButton.current)?.focus()
+    }, 40)
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); onClose(); return }
       if (event.key !== 'Tab' || !panel.current) return
@@ -182,6 +186,11 @@ export function PulseScene({ open, focusLyrics = false, onShare, current, queue,
     <div className="scene-atmosphere" aria-hidden="true"><span className="scene-atmos-glow" /><span className="scene-atmos-rings" /><span className="scene-atmos-sweep" /><span className="scene-atmos-dust" /></div>
     <div className="scene-aura" aria-hidden="true"><TrackArtwork track={current} /><span /><span /></div>
     <section ref={panel} className="scene-panel" role="dialog" aria-modal="true" aria-labelledby="pulse-scene-title">
+      <header className="scene-mobile-header">
+        <button type="button" className="scene-mobile-down" onClick={onClose} aria-label="Свернуть плеер"><ChevronDown size={24} /></button>
+        <div className="scene-mobile-now"><span>{buffering ? 'Загружаем' : playing ? 'Сейчас играет' : 'Пауза'}</span><strong>{current.artist}</strong></div>
+        <div className="scene-mobile-head-actions">{onShare && <button type="button" className="scene-mobile-share" onClick={onShare} aria-label="Поделиться треком"><Share2 size={19} /></button>}</div>
+      </header>
       <header className="scene-header">
         <div className="scene-brand"><i className="focus-prism" aria-hidden="true" /><strong>Pulse</strong><span>{focusLyrics ? 'Текст песни' : 'Сцена'}</span></div>
         <div className={`scene-playing ${playing && !buffering ? 'is-playing' : ''}`} role="status" aria-live="polite"><span className="scene-live-bars" aria-hidden="true"><i /><i /><i /></span><span>{buffering ? 'Загружаем' : playing ? 'Играет сейчас' : 'Пауза'}</span></div>
@@ -189,16 +198,16 @@ export function PulseScene({ open, focusLyrics = false, onShare, current, queue,
       </header>
       <div className="scene-grid">
         <div className="scene-main">
-          <div className="scene-art-wrap"><span className="scene-art-aura" aria-hidden="true" /><PulseVisualizer getSpectrum={getSpectrum} active={visualizerEnabled && playing} variant="rings" className="scene-rings" /><TrackArtwork track={current} className="scene-art" /></div>
+          <div className="scene-art-wrap"><span className="scene-art-aura" aria-hidden="true" /><PulseVisualizer getSpectrum={getSpectrum} active={playing} variant="rings" className="scene-rings" /><TrackArtwork track={current} className="scene-art" /><PulseVisualizer getSpectrum={getSpectrum} active={playing} variant="ribbon" count={36} className="scene-mobile-wave" /></div>
           <div className="scene-track-copy"><p className="eyebrow">{current.album && current.album !== 'Без альбома' ? current.album : 'Сейчас в Pulse'}</p><h1 id="pulse-scene-title">{current.title}</h1><button className="scene-artist" onClick={onArtist}>{current.artist}<ChevronRight size={14} /></button></div>
-          <div className="scene-transport"><button onClick={onPrevious} aria-label="Предыдущий трек"><SkipBack size={22} fill="currentColor" /></button><button className="scene-play" onClick={onToggle} aria-label={playing ? 'Пауза' : 'Воспроизвести'}>{buffering ? <RefreshCw size={24} className="spin" /> : playing ? <Pause size={25} fill="currentColor" /> : <Play size={25} fill="currentColor" />}</button><button onClick={onNext} aria-label="Следующий трек"><SkipForward size={22} fill="currentColor" /></button></div>
-          <BufferedSeekbar trackId={current.id} position={position} duration={duration} buffered={buffered} bufferedAhead={bufferedAhead} network={network} buffering={buffering} onSeek={onSeek} getSpectrum={getSpectrum} visualizer={visualizerEnabled} playing={playing} />
+          <div className="scene-transport">{onShuffle && <button type="button" className={`scene-mode ${shuffle ? 'is-on' : ''}`} onClick={onShuffle} aria-label={shuffle ? 'Случайный порядок включён' : 'Включить случайный порядок'} aria-pressed={shuffle}><Shuffle size={18} /></button>}<button onClick={onPrevious} aria-label="Предыдущий трек"><SkipBack size={22} fill="currentColor" /></button><button className="scene-play" onClick={onToggle} aria-label={playing ? 'Пауза' : 'Воспроизвести'}>{buffering ? <RefreshCw size={24} className="spin" /> : playing ? <Pause size={25} fill="currentColor" /> : <Play size={25} fill="currentColor" />}</button><button onClick={onNext} aria-label="Следующий трек"><SkipForward size={22} fill="currentColor" /></button>{onRepeat && <button type="button" className={`scene-mode ${repeat !== 'off' ? 'is-on' : ''}`} onClick={onRepeat} aria-label={repeat === 'one' ? 'Повтор одного трека' : repeat === 'all' ? 'Повтор очереди' : 'Включить повтор'} aria-pressed={repeat !== 'off'}>{repeat === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}</button>}</div>
+          <BufferedSeekbar trackId={current.id} position={position} duration={duration} buffered={buffered} bufferedAhead={bufferedAhead} network={network} buffering={buffering} onSeek={onSeek} getSpectrum={getSpectrum} visualizer playing={playing} />
         </div>
         <aside className="scene-side">
-          <section className="scene-glass scene-lyrics">
+          <section ref={lyricsPanel} className="scene-glass scene-lyrics">
             <div className="scene-side-title"><span>Текст песни</span>{parsedLyrics.lines.length > 0 && <small>{providerLabel(lyrics?.source)}</small>}</div>
             {lyricsPending ? <div className="scene-placeholder"><LoaderCircle className="spin" size={19} /><span>Ищем текст…</span></div> : parsedLyrics.lines.length > 0 ? <>
-              <div className="scene-lyrics-hint">{!parsedLyrics.synced ? 'Текст без тайм-кодов — свечение следует за звуком' : visualizerEnabled ? 'Нажмите на строку, чтобы перемотать трек' : 'Нажмите на строку, чтобы перемотать трек · живой звук добавит пульсацию в такт'}</div>
+              <div className="scene-lyrics-hint">{!parsedLyrics.synced ? 'Текст без тайм-кодов — свечение следует за звуком' : 'Нажмите на строку, чтобы перемотать трек'}</div>
               <div ref={lyricsScroll} className="scene-lyrics-scroll">
                 {parsedLyrics.lines.map((line, index) => {
                   const time = line.time
@@ -222,6 +231,11 @@ export function PulseScene({ open, focusLyrics = false, onShare, current, queue,
           <section className="scene-glass scene-queue"><div className="scene-side-title"><span><ListMusic size={14} /> Далее</span><small>{upcoming.length}</small></div>{upcoming.length ? <div className="scene-queue-list">{upcoming.slice(0, 6).map(track => <button key={track.id} onClick={() => onSelect(track)}><TrackArtwork track={track} className="scene-queue-art" /><span><strong>{track.title}</strong><small>{track.artist}</small></span><i>{Math.floor(track.duration / 60)}:{Math.floor(track.duration % 60).toString().padStart(2, '0')}</i></button>)}</div> : <div className="scene-placeholder"><p>Очередь закончилась.</p></div>}</section>
         </aside>
       </div>
+      <footer className="scene-mobile-dock">
+        <button type="button" onClick={() => lyricsPanel.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}><TextQuote size={18} /><span>Текст</span></button>
+        <div className={`scene-mobile-live ${playing && !buffering ? 'is-playing' : ''}`} role="status"><span className="scene-live-bars" aria-hidden="true"><i /><i /><i /></span><span>{buffering ? 'Загружаем' : playing ? 'Живой звук' : 'Пауза'}</span></div>
+        {onQueue ? <button type="button" onClick={onQueue}><ListMusic size={18} /><span>Очередь</span></button> : <span className="scene-mobile-dock-spacer" />}
+      </footer>
     </section>
   </div>
 }

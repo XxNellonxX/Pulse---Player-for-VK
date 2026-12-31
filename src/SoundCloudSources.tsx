@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { SoundCloudAccount } from './SoundCloudAccount'
-import { Check, Cloud, ExternalLink, FileKey2, Link2, LoaderCircle, Search, ShieldCheck, Unlink } from 'lucide-react'
+import { Check, ClipboardPaste, Cloud, ExternalLink, FileKey2, KeyRound, Link2, LoaderCircle, Search, ShieldCheck, Unlink } from 'lucide-react'
 import type { AppSettings, SoundCloudStatus, Track } from './shared/contracts'
 import { rankSoundCloudCandidates, recordingCensorship, type RankedSourceCandidate, type SoundCloudCandidate, type SoundCloudBinding } from './shared/sourceMatching'
 import './SoundCloudSources.css'
@@ -24,8 +24,8 @@ const requestSoundCloudSearch = () => {
   window.dispatchEvent(new CustomEvent('pulse-search-source', { detail: 'soundcloud' }));
 };
 
-function SoundCloudApiGuide() {
-  return <aside className="sc-api-guide"><strong>Если у вас обычный аккаунт SoundCloud</strong><p>Для регистрации нового API-приложения SoundCloud сейчас требует Artist Pro. После создания приложения скопируйте Client ID и Client Secret из кабинета. Вход в обычный аккаунт сам по себе эти ключи не выдаёт.</p><button type="button" className="sc-text-button" onClick={() => openLink('https://soundcloud.com/you/apps')}>Открыть кабинет приложений <ExternalLink size={12} /></button><p>Существующие ключи можно импортировать сразу. При этом платная подписка не гарантирует доступ ко всем трекам: права, регион и возможность полного воспроизведения определяет SoundCloud.</p></aside>;
+function SoundCloudApiGuide({ showButton = true }: { showButton?: boolean }) {
+  return <aside className="sc-api-guide"><strong>Если у вас обычный аккаунт SoundCloud</strong><p>Для регистрации нового API-приложения SoundCloud сейчас требует Artist Pro. После создания приложения скопируйте Client ID и Client Secret из кабинета. Вход в обычный аккаунт сам по себе эти ключи не выдаёт.</p>{showButton && <button type="button" className="sc-text-button" onClick={() => openLink('https://soundcloud.com/you/apps')}>Открыть кабинет приложений <ExternalLink size={12} /></button>}<p>Существующие ключи можно импортировать сразу. При этом платная подписка не гарантирует доступ ко всем трекам: права, регион и возможность полного воспроизведения определяет SoundCloud.</p></aside>;
 }
 
 function SoundCloudSettingsPanel({ settings, onChange, showSearchEntry }: SettingsProps & { showSearchEntry?: boolean }) {
@@ -35,6 +35,7 @@ function SoundCloudSettingsPanel({ settings, onChange, showSearchEntry }: Settin
   const [error, setError] = useState(''), [message, setMessage] = useState(''), [verified, setVerified] = useState(false), [editProxy, setEditProxy] = useState(false);
   const [advanced, setAdvanced] = useState(false)
   const alive = useRef(true), generation = useRef(0), activeOperation = useRef<string | null>('load');
+  const clientIdRef = useRef<HTMLInputElement>(null), clientSecretRef = useRef<HTMLInputElement>(null);
   const busy = operation !== null;
   useEffect(() => {
     alive.current = true;
@@ -55,26 +56,50 @@ function SoundCloudSettingsPanel({ settings, onChange, showSearchEntry }: Settin
     setMessage(''); setVerified(false);
     if (verified) setStatus(previous => previous ? { ...previous, message: 'Сохраните изменения и проверьте доступ к API заново.' } : previous);
   };
+  const pasteField = async (field: 'id' | 'secret') => {
+    if (busy) return;
+    const target = field === 'id' ? clientIdRef.current : clientSecretRef.current;
+    setError('');
+    try {
+      if (!navigator.clipboard?.readText) throw new Error('clipboard unavailable');
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) { target?.focus(); setError('Буфер обмена пуст. Скопируйте Client ID или Client Secret в кабинете SoundCloud и повторите.'); return; }
+      if (field === 'id') setClientId(text); else setClientSecret(text);
+      editConnection(); setMessage('Вставлено из буфера обмена.');
+    } catch {
+      target?.focus(); target?.select();
+      setError('Не удалось прочитать буфер обмена. Поле выделено — нажмите Ctrl+V или выберите «Вставить» в меню поля.');
+    }
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (activeOperation.current || !window.desktop?.configureSoundCloud) return;
+    const desktop = window.desktop;
+    if (activeOperation.current || !desktop?.configureSoundCloud) return;
     if (Boolean(clientId.trim()) !== Boolean(clientSecret.trim())) { setError('Введите Client ID и Client Secret вместе.'); return; }
     if ((!status?.configured || status.mode === 'public') && (!clientId.trim() || !clientSecret.trim())) { setError('Для официального подключения нужны Client ID и Client Secret приложения SoundCloud. Публичный резерв уже работает без них.'); return; }
     const run = beginOperation('save');
     if (run === null) return;
     try {
-      await window.desktop.configureSoundCloud({ clientId: clientId.trim(), clientSecret: clientSecret.trim(), ...(editProxy || !status?.configured ? { proxy: proxy.trim() } : {}) });
+      await desktop.configureSoundCloud({ clientId: clientId.trim(), clientSecret: clientSecret.trim(), ...(editProxy || !status?.configured ? { proxy: proxy.trim() } : {}) });
       if (!alive.current || run !== generation.current) return;
       // Secrets are never read back into the renderer or persisted in browser storage.
-      clearInputs(); setVerified(false); setMessage('Настройки сохранены');
-      setStatus({ configured: true, proxy: editProxy || !status?.configured ? Boolean(proxy.trim()) : status.proxy, managed: status?.managed, mode: status?.mode === 'public' ? 'public' : 'direct', message: 'Настройки сохранены. Доступ к API пока не проверен.' });
-      const next = await window.desktop.soundCloudStatus?.();
+      clearInputs(); setVerified(false); setMessage('Ключи сохранены. Проверяем доступ…');
+      setStatus({ configured: true, proxy: editProxy || !status?.configured ? Boolean(proxy.trim()) : status.proxy, managed: status?.managed, mode: status?.mode === 'direct' ? 'direct' : 'public', message: 'Ключи сохранены. Проверяем доступ к API…' });
+      const next = await desktop.soundCloudStatus?.();
       if (alive.current && run === generation.current && next) setStatus(next);
+      if (desktop.checkSoundCloudConnection) {
+        try {
+          const checked = await desktop.checkSoundCloudConnection();
+          if (alive.current && run === generation.current) { setStatus(checked); setVerified(checked.configured); setMessage(checked.message); }
+        } catch (cause) {
+          if (alive.current && run === generation.current) { setMessage('Ключи сохранены.'); setError(failure(cause)); }
+        }
+      } else setMessage('Настройки сохранены.');
     } catch (cause) { if (alive.current && run === generation.current) setError(failure(cause)); }
     finally { endOperation(run); }
   };
   const importCredentials = async () => {
-    const api = window.desktop?.importSoundCloudCredentials;
+    const desktop = window.desktop, api = desktop?.importSoundCloudCredentials;
     if (!api) return;
     const run = beginOperation('import');
     if (run === null) return;
@@ -82,7 +107,15 @@ function SoundCloudSettingsPanel({ settings, onChange, showSearchEntry }: Settin
       // The native dialog reads the file; the renderer receives status only.
       const next = await api();
       if (!alive.current || run !== generation.current || !next) return;
-      clearInputs(); setStatus(next); setVerified(false); setMessage('Файл ключей импортирован. Проверьте доступ к API.');
+      clearInputs(); setStatus(next); setVerified(false); setMessage('Файл ключей импортирован. Проверяем доступ…');
+      if (desktop?.checkSoundCloudConnection) {
+        try {
+          const checked = await desktop.checkSoundCloudConnection();
+          if (alive.current && run === generation.current) { setStatus(checked); setVerified(checked.configured); setMessage(checked.message); }
+        } catch (cause) {
+          if (alive.current && run === generation.current) { setMessage('Файл ключей импортирован и сохранён.'); setError(failure(cause)); }
+        }
+      }
     } catch (cause) { if (alive.current && run === generation.current) setError(failure(cause)); }
     finally { endOperation(run); }
   };
@@ -107,27 +140,42 @@ function SoundCloudSettingsPanel({ settings, onChange, showSearchEntry }: Settin
   const loading = operation === 'load' || (!status && !error && operation !== null)
   const heading = verified ? 'Доступ к SoundCloud проверен' : status?.managed ? 'SoundCloud через Pulse' : status?.mode === 'public' ? 'Публичный резерв SoundCloud' : status?.configured ? 'Ключи сохранены' : loading ? 'Проверяем подключение' : status ? 'Подключение недоступно' : error ? 'SoundCloud недоступен' : 'Подключение SoundCloud'
   const summary = status?.message || (status?.mode === 'public' ? 'Публичный резерв SoundCloud доступен без ключей.' : status?.configured === false ? 'Официальный API не настроен. Добавьте ключи приложения SoundCloud или используйте публичный резерв.' : loading ? 'Проверяем параметры подключения.' : !status && error ? 'Не удалось получить состояние подключения. Подробности ниже.' : 'Pulse использует официальный API SoundCloud.')
+  const showApiSetup = Boolean(status && !status.managed && (status.mode === 'public' || status.configured === false))
+  const showProxy = !showApiSetup || status?.configured === false
+  const apiConfigForm = status && !status.managed ? <form className="sc-config-form" data-native-menu onSubmit={event => void save(event)}>
+    {!showApiSetup && <div className="sc-form-intro"><strong>{status?.configured ? 'Обновить ключи SoundCloud' : 'Ключи приложения SoundCloud'}</strong><p>{status?.configured ? 'Чтобы сохранить прежние ключи, оставьте оба поля пустыми.' : 'Client ID и Client Secret выдаёт SoundCloud для зарегистрированного приложения. Пароль от аккаунта сюда не нужен.'}</p><button type="button" className="sc-text-button" onClick={() => openLink('https://developers.soundcloud.com/docs/api/guide')}>Документация SoundCloud <ExternalLink size={12} /></button></div>}
+    <div className="sc-credential-fields">
+      <label>Client ID<span className="sc-input-row"><input ref={clientIdRef} type="password" autoComplete="off" spellCheck={false} value={clientId} onChange={event => { setClientId(event.target.value); editConnection(); }} placeholder={status?.mode === 'public' ? 'Вставьте Client ID' : status?.configured ? 'Оставить прежний' : 'Client ID приложения'} disabled={busy} /><button type="button" className="sc-paste-button" disabled={busy} onClick={() => void pasteField('id')} aria-label="Вставить Client ID из буфера обмена"><ClipboardPaste size={13} /> Вставить</button></span></label>
+      <label>Client Secret<span className="sc-input-row"><input ref={clientSecretRef} type="password" autoComplete="new-password" spellCheck={false} value={clientSecret} onChange={event => { setClientSecret(event.target.value); editConnection(); }} placeholder={status?.mode === 'public' ? 'Вставьте Client Secret' : status?.configured ? 'Оставить прежний' : 'Client Secret приложения'} disabled={busy} /><button type="button" className="sc-paste-button" disabled={busy} onClick={() => void pasteField('secret')} aria-label="Вставить Client Secret из буфера обмена"><ClipboardPaste size={13} /> Вставить</button></span></label>
+    </div>
+    {showProxy && (status?.configured && !editProxy ? <div className="sc-proxy-summary"><span>{status.proxy ? 'Прокси сохранён. Адрес и пароль скрыты.' : 'SoundCloud подключается напрямую.'}</span><button type="button" className="sc-text-button" onClick={() => { setEditProxy(true); editConnection(); }} disabled={busy}>Изменить маршрут</button></div> : <label className="sc-proxy-field">Прокси для SoundCloud<input type="password" aria-label="Прокси для SoundCloud" autoComplete="off" spellCheck={false} value={proxy} onChange={event => { setProxy(event.target.value); editConnection(); }} placeholder="http://логин:пароль@сервер:порт" disabled={busy} /><small>Пустое поле — прямое соединение. Этот маршрут применяется только к SoundCloud. VK подключается напрямую.</small></label>)}
+    <p className="sc-private-note"><ShieldCheck size={14} /> Ключи хранятся в защищённом хранилище системы. Проверка подтверждает доступ к API и поиску; полное воспроизведение зависит от прав автора.</p>
+    {error && <p className="sc-message is-error" role="alert">{error}</p>}{message && <p className="sc-message" role="status"><Check size={14} />{message}</p>}
+    <div className="sc-form-actions">{!showApiSetup && status?.configured && <button type="button" className="secondary-button" disabled={busy || !!clientId || !!clientSecret || editProxy || !window.desktop?.checkSoundCloudConnection} title={clientId || clientSecret || editProxy ? 'Сначала сохраните изменения подключения' : 'Проверить сохранённые ключи и публичный поиск SoundCloud'} onClick={() => void checkConnection()}>{operation === 'check' ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}{operation === 'check' ? 'Проверяем доступ' : 'Проверить доступ'}</button>}<button type="submit" className="primary-button" disabled={busy || !window.desktop?.configureSoundCloud}>{operation === 'save' ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />}{operation === 'save' ? (showApiSetup ? 'Сохраняем и проверяем' : 'Сохраняем') : (showApiSetup ? 'Сохранить и проверить' : 'Сохранить подключение')}</button></div>
+    <div className="sc-file-import"><div><strong>Ключи уже в JSON-файле?</strong><p>Файл с полями <code>clientId</code> и <code>clientSecret</code> можно импортировать — Pulse прочитает его и сразу проверит доступ.</p></div><button type="button" className="secondary-button" onClick={() => void importCredentials()} disabled={busy || !window.desktop?.importSoundCloudCredentials}>{operation === 'import' ? <LoaderCircle size={15} className="spin" /> : <FileKey2 size={15} />}{operation === 'import' ? 'Выбираем файл' : 'Импортировать JSON'}</button></div>
+  </form> : null
   return <section className="settings-section sc-settings" aria-label="SoundCloud">
     <div className="settings-section-heading"><h2>SoundCloud</h2><p>Поиск и воспроизведение треков SoundCloud.</p></div>
     <div className={`sc-connection ${verified ? 'is-ready' : ''}`} data-native-menu><span className="sc-service-icon"><Cloud size={23} /></span><div><strong>{heading}</strong><p>{summary}</p>{status && <span className="sc-route">{status.managed ? 'Подключение настроено в Pulse. VK работает напрямую.' : status.mode === 'public' ? 'Публичный поиск работает без ключей' : status.proxy ? 'Официальный API через прокси' : 'Официальный API напрямую'}</span>}</div>{verified && <ShieldCheck size={18} />}</div>
     {showSearchEntry && <div className="sc-search-entry"><div><strong>Искать треки SoundCloud</strong><p>Ищите по всей музыке SoundCloud по исполнителю и названию, не только среди своих треков.</p></div><button type="button" className="primary-button" onClick={requestSoundCloudSearch}><Search size={15} /> Искать в SoundCloud</button></div>}
     <SoundCloudAccount/>
-    <details className="sc-advanced" open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}><summary>Поиск и компоненты SoundCloud</summary>
+    {showApiSetup && <section className="sc-connect-card" aria-label="Подключение по Client ID SoundCloud">
+      <div className="sc-connect-head"><span className="sc-service-icon"><KeyRound size={22} /></span><div><strong>Client ID и Client Secret за пару кликов</strong><p>Публичный поиск SoundCloud уже работает. Официальный API с вашими ключами подключается здесь: откройте кабинет, скопируйте ключи, вставьте и проверьте.</p></div></div>
+      <ol className="sc-connect-steps">
+        <li className="sc-connect-step"><span className="sc-step-number">1</span><div><strong>Откройте приложения SoundCloud</strong><p>Кнопка сразу ведёт на страницу, где создаётся приложение и показываются Client ID и Client Secret.</p><div className="sc-connect-actions"><button type="button" className="primary-button sc-open-apps" onClick={() => openLink('https://soundcloud.com/you/apps')}><ExternalLink size={14} /> Открыть Client ID и Client Secret</button></div></div></li>
+        <li className="sc-connect-step"><span className="sc-step-number">2</span><div><strong>Скопируйте оба ключа</strong><p>В кабинете нажмите кнопку копирования рядом с Client ID и Client Secret. Для нового приложения SoundCloud может потребовать Artist Pro. Redirect URI для входа показан в блоке «Личная музыка SoundCloud» выше.</p></div></li>
+        <li className="sc-connect-step"><span className="sc-step-number">3</span><div><strong>Вставьте и проверьте</strong><p>Кнопка «Вставить» рядом с полем заполнит его из буфера обмена. Затем одно нажатие «Сохранить и проверить».</p></div></li>
+      </ol>
+      {apiConfigForm}
+      <SoundCloudApiGuide showButton={false} />
+    </section>}
+    <details className="sc-advanced" open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}><summary>Резерв и дополнительные настройки SoundCloud</summary>
     <div className="sc-advanced-body">
     <p className="sc-private-note">Для входа и личной коллекции используется SoundCloud. Ключи поискового API хранятся отдельно от разрешения на чтение аккаунта.</p>
-    {status?.configured === false && <SoundCloudApiGuide />}
     {settings && onChange && <div className="sc-preferences"><label className="sc-preference"><span><strong>Использовать SoundCloud как резерв</strong><small>VK пробуется первым. При недоступности или ошибке трека Pulse переходит к SoundCloud. При неоднозначном совпадении можно выбрать версию вручную.</small></span><input type="checkbox" checked={settings.preferSoundCloud} onChange={event => onChange({ preferSoundCloud: event.target.checked })} /></label></div>}
     {status?.managed && <div className="sc-managed-connection"><p className="sc-private-note">Отдельные ключи и настройка сети не нужны. Доступность полной записи зависит от SoundCloud.</p>{error && <p className="sc-message is-error" role="alert">{error}</p>}{message && <p className="sc-message" role="status">{message}</p>}<button type="button" className="secondary-button" disabled={busy || !window.desktop?.checkSoundCloudConnection} onClick={() => void checkConnection()}>{operation === 'check' ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}{operation === 'check' ? 'Проверяем доступ' : 'Проверить доступ'}</button></div>}
     {!status && error && <p className="sc-message is-error" role="alert">{error}</p>}
-    {status && !status.managed && <form className="sc-config-form" data-native-menu onSubmit={event => void save(event)}>
-      <div className="sc-form-intro"><strong>{status?.mode === 'public' ? 'Официальный доступ SoundCloud (необязательно)' : status?.configured ? 'Обновить подключение' : 'Ключи приложения SoundCloud'}</strong><p>{status?.mode === 'public' ? 'Публичный резерв уже работает без настройки. Свои Client ID и Client Secret добавляют официальный API как основной маршрут; пароль от аккаунта сюда не нужен.' : status?.configured ? 'Чтобы сохранить прежние ключи, оставьте оба поля пустыми.' : 'Client ID и Client Secret выдаёт SoundCloud для зарегистрированного приложения. Пароль от аккаунта сюда не нужен.'}</p><button type="button" className="sc-text-button" onClick={() => openLink('https://developers.soundcloud.com/docs/api/guide')}>О документации SoundCloud <ExternalLink size={12} /></button></div>
-      <div className="sc-file-import"><div><strong>Ключи из файла</strong><p>Заполните в JSON поля <code>clientId</code> и <code>clientSecret</code>, затем импортируйте файл. Pulse сохранит ключи в защищённом хранилище системы; после успешного импорта файл можно удалить.</p></div><button type="button" className="secondary-button" onClick={() => void importCredentials()} disabled={busy || !window.desktop?.importSoundCloudCredentials}>{operation === 'import' ? <LoaderCircle size={15} className="spin" /> : <FileKey2 size={15} />}{operation === 'import' ? 'Выбираем файл' : 'Импортировать файл ключей'}</button></div>
-      <div className="sc-credential-fields"><label>Client ID<input type="password" autoComplete="off" spellCheck={false} value={clientId} onChange={event => { setClientId(event.target.value); editConnection(); }} placeholder={status?.mode === 'public' ? 'Client ID приложения' : status?.configured ? 'Оставить прежний' : 'Client ID приложения'} disabled={busy} /></label><label>Client Secret<input type="password" autoComplete="new-password" spellCheck={false} value={clientSecret} onChange={event => { setClientSecret(event.target.value); editConnection(); }} placeholder={status?.mode === 'public' ? 'Client Secret приложения' : status?.configured ? 'Оставить прежний' : 'Client Secret приложения'} disabled={busy} /></label></div>
-      {status?.configured && !editProxy ? <div className="sc-proxy-summary"><span>{status.proxy ? 'Прокси сохранён. Адрес и пароль скрыты.' : 'SoundCloud подключается напрямую.'}</span><button type="button" className="sc-text-button" onClick={() => { setEditProxy(true); editConnection(); }} disabled={busy}>Изменить маршрут</button></div> : <label className="sc-proxy-field">Прокси для SoundCloud<input type="password" aria-label="Прокси для SoundCloud" autoComplete="off" spellCheck={false} value={proxy} onChange={event => { setProxy(event.target.value); editConnection(); }} placeholder="http://логин:пароль@сервер:порт" disabled={busy} /><small>Пустое поле — прямое соединение. Этот маршрут применяется только к SoundCloud. VK подключается напрямую.</small></label>}
-      <p className="sc-private-note"><ShieldCheck size={14} /> Сохранение ключей ещё не подтверждает доступ к API. Кнопка «Проверить доступ» проверяет авторизацию и публичный поиск. Доступность полного звука проверяется отдельно при воспроизведении.</p>
-      {error && <p className="sc-message is-error" role="alert">{error}</p>}{message && <p className="sc-message" role="status"><Check size={14} />{message}</p>}
-      <div className="sc-form-actions"><button type="button" className="secondary-button" disabled={busy || !status?.configured || !!clientId || !!clientSecret || editProxy || !window.desktop?.checkSoundCloudConnection} title={clientId || clientSecret || editProxy ? 'Сначала сохраните изменения подключения' : 'Проверить сохранённые ключи и публичный поиск SoundCloud'} onClick={() => void checkConnection()}>{operation === 'check' ? <LoaderCircle size={15} className="spin" /> : <ShieldCheck size={15} />}{operation === 'check' ? 'Проверяем доступ' : 'Проверить доступ'}</button><button type="submit" className="primary-button" disabled={busy || !window.desktop?.configureSoundCloud}>{operation === 'save' ? <LoaderCircle size={15} className="spin" /> : <Check size={15} />}{operation === 'save' ? 'Сохраняем' : 'Сохранить подключение'}</button></div>
-    </form>}
+    {!showApiSetup && apiConfigForm}
     </div></details>
   </section>;
 }

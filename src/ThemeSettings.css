@@ -6,6 +6,14 @@
 .theme-system-option strong { font-size: 12px; }
 .theme-system-option small { color: var(--muted); font-size: 11px; }
 .theme-system-option.selected { border-color: var(--accent); background: color-mix(in srgb,var(--accent) 5%,var(--panel)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .theme-system-option.selected { background: rgba(var(--accent-rgb), 0.05); }
+}
+/* @legacy-fallback-end */
+
+
+
 .theme-system-option.selected > svg { color: var(--accent-fg,var(--accent)); }
 .theme-family-heading { display: flex; align-items: center; gap: 9px; margin: 0 0 12px; }
 .theme-family-heading h3 { margin: 0; font-size: 12px; font-weight: 600; }
@@ -35,12 +43,28 @@
 .theme-preview-retro { background-image: repeating-linear-gradient(0deg,transparent 0 3px,#f3bd7408 3px 4px); }
 .theme-preview-cyberpunk::after { content: ''; position: absolute; top: 0; right: 0; width: 23px; height: 4px; background: var(--preview-accent); }
 .theme-preview-neon, .theme-preview-aurora, .theme-preview-ultraviolet { background-image: radial-gradient(ellipse at 95% 0%,color-mix(in srgb,var(--preview-accent) 19%,transparent),transparent 65%); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .theme-preview-neon, .theme-preview-aurora, .theme-preview-ultraviolet { background-image: radial-gradient(ellipse at 95% 0%,rgba(var(--accent-rgb), 0.19),transparent 65%); }
+}
+/* @legacy-fallback-end */
+
+
+
 .theme-preview-paper { background-image: repeating-linear-gradient(0deg,transparent 0 9px,#2c5f720c 9px 10px); }
 .theme-preview-y2k { background-image: radial-gradient(ellipse at 90% 0%,#c6b9ff80,transparent 70%),linear-gradient(135deg,#e9f7ff80,transparent 60%); }
 .theme-preview-y2k .theme-preview-sidebar,.theme-preview-y2k .theme-preview-player { background: linear-gradient(175deg,#ffffff,var(--preview-panel) 50%,#cddbef); }
 .theme-preview-y2k .theme-preview-track { border-color: #a8b8d0; box-shadow: inset 0 1px #fff; }
 .theme-preview-glass { background-image: radial-gradient(ellipse at 85% 0%,#7ab8f04d,transparent 65%),radial-gradient(ellipse at 0% 85%,#b897e838,transparent 70%); }
 .theme-preview-glass .theme-preview-sidebar,.theme-preview-glass .theme-preview-player,.theme-preview-glass .theme-preview-track { background: color-mix(in srgb,var(--preview-panel) 64%,transparent); border-color: #a7c8e539; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .theme-preview-glass .theme-preview-sidebar,.theme-preview-glass .theme-preview-player,.theme-preview-glass .theme-preview-track { background: rgba(var(--panel-rgb), 0.64); }
+}
+/* @legacy-fallback-end */
+
+
+
 .theme-accent-card .setting-card-copy strong { display: flex; align-items: center; gap: 8px; }
 .theme-accent-options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .theme-accent-button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1px solid #0003; }
@@ -54,11 +78,51 @@
 
 /* Preview surfaces mirror the material each palette applies to the real workspace. */
 .theme-preview-deepsea { background-image: radial-gradient(ellipse at 82% 12%,color-mix(in srgb,var(--preview-accent) 21%,transparent),transparent 64%); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .theme-preview-deepsea { background-image: radial-gradient(ellipse at 82% 12%,rgba(var(--accent-rgb), 0.21),transparent 64%); }
+}
+/* @legacy-fallback-end */
+
+
+
 .theme-preview-forest { background-image: radial-gradient(ellipse at 42% 0%,color-mix(in srgb,var(--preview-accent) 18%,transparent),transparent 70%); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .theme-preview-forest { background-image: radial-gradient(ellipse at 42% 0%,rgba(var(--accent-rgb), 0.18),transparent 70%); }
+}
+/* @legacy-fallback-end */
+
+
+
 .theme-preview-desert { background-image: linear-gradient(145deg,#fff8ed55,transparent 62%),radial-gradient(ellipse at 95% 10%,#b77b4524,transparent 60%); }
 .theme-preview-blossom { background-image: radial-gradient(ellipse at 86% 5%,color-mix(in srgb,var(--preview-accent) 20%,transparent),transparent 62%); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .theme-preview-blossom { background-image: radial-gradient(ellipse at 86% 5%,rgba(var(--accent-rgb), 0.2),transparent 62%); }
+}
+/* @legacy-fallback-end */
+
+
+
 .theme-preview-midnight { background-image: radial-gradient(ellipse at 90% 8%,color-mix(in srgb,var(--preview-accent) 22%,transparent),transparent 60%); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .theme-preview-midnight { background-image: radial-gradient(ellipse at 90% 8%,rgba(var(--accent-rgb), 0.22),transparent 60%); }
+}
+/* @legacy-fallback-end */
+
+
+
 .theme-preview-ember { background-image: radial-gradient(ellipse at 76% 0%,color-mix(in srgb,var(--preview-accent) 24%,transparent),transparent 66%); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .theme-preview-ember { background-image: radial-gradient(ellipse at 76% 0%,rgba(var(--accent-rgb), 0.24),transparent 66%); }
+}
+/* @legacy-fallback-end */
+
+
+
 .theme-preview-retro,.theme-preview-paper { box-shadow: inset 0 0 0 1px #ffffff0a; }
 .theme-preview-cyberpunk .theme-preview-track { border-radius: 2px; }
 .theme-preview-glass { box-shadow: inset 0 1px #ffffff1c,0 10px 24px #07101f22; }

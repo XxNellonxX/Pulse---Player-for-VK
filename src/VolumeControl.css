@@ -22,6 +22,13 @@
   border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
   background: var(--panel-2); pointer-events: none;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .player-options .volume-control .volume-slider::before { border-right: 1px solid rgba(var(--text-rgb), 0.14); border-bottom: 1px solid rgba(var(--text-rgb), 0.14); }
+}
+/* @legacy-fallback-end */
+
+
 .player-options .volume-control .volume-slider::after { display: none !important; }
 .player-options .volume-control .volume-slider-row {
   position: relative; display: flex; align-items: center; box-sizing: border-box;
@@ -30,6 +37,13 @@
   background: var(--panel-2); box-shadow: 0 14px 36px #0006, inset 0 1px #ffffff12;
   pointer-events: auto;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .player-options .volume-control .volume-slider-row { border: 1px solid rgba(var(--text-rgb), 0.14); }
+}
+/* @legacy-fallback-end */
+
+
 .player-options .volume-control .volume-slider-row .volume-input {
   position: static !important; appearance: none !important; -webkit-appearance: none !important;
   display: block; flex: 1 1 auto; width: 100% !important; min-width: 0 !important;
@@ -39,12 +53,26 @@
   background: linear-gradient(90deg, var(--accent) var(--volume, 0%), color-mix(in srgb, var(--text) 16%, transparent) var(--volume, 0%)) center / 100% 3px no-repeat !important;
   cursor: pointer;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .player-options .volume-control .volume-slider-row .volume-input { background: linear-gradient(90deg, var(--accent) var(--volume, 0%), rgba(var(--text-rgb), 0.16) var(--volume, 0%)) center / 100% 3px no-repeat !important; }
+}
+/* @legacy-fallback-end */
+
+
 .volume-control .volume-input::-webkit-slider-runnable-track { height: 3px; border-radius: 5px; background: transparent; }
 .volume-control .volume-input::-webkit-slider-thumb {
   appearance: none; -webkit-appearance: none; width: 13px; height: 13px; margin-top: -5px;
   border-radius: 50%; border: 2px solid var(--panel-2); background: var(--accent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 80%, transparent);
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .volume-control .volume-input::-webkit-slider-thumb { box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.8); }
+}
+/* @legacy-fallback-end */
+
+
 .volume-control .volume-input::-moz-range-track { height: 3px; border: 0; border-radius: 5px; background: transparent; }
 .volume-control .volume-input::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--panel-2); background: var(--accent); }
 .volume-control .volume-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }

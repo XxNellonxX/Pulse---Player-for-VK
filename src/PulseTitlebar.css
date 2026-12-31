@@ -11,11 +11,27 @@
   border-bottom: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
   box-shadow: inset 0 1px #ffffff0d;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar { background: radial-gradient(420px 80px at 12% 0%, rgba(var(--accent-rgb), 0.11), transparent 72%),
+    radial-gradient(420px 80px at 88% 100%, rgba(var(--accent-rgb), 0.1), transparent 72%),
+    linear-gradient(180deg, var(--panel), var(--bg)); border-bottom: 1px solid rgba(var(--text-rgb), 0.09); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar::after {
   content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 62%, transparent) 16%, color-mix(in srgb, var(--scene-b, var(--accent)) 46%, transparent) 58%, transparent);
   opacity: .65;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar::after { background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb), 0.62) 16%, rgba(var(--accent-rgb), 0.46) 58%, transparent); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-brand { display: inline-flex; align-items: center; gap: 8px; min-width: 0; pointer-events: none; }
 .pulse-titlebar-mark {
   width: 22px; height: 22px; border-radius: 7px; display: inline-grid; place-items: center; align-content: center; grid-auto-flow: column; gap: 2px;
@@ -23,7 +39,21 @@
   background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 26%, transparent), color-mix(in srgb, var(--accent) 6%, transparent));
   box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 26%, transparent), inset 0 1px #ffffff22;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-mark { border: 1px solid rgba(var(--accent-rgb), 0.42); background: linear-gradient(145deg, rgba(var(--accent-rgb), 0.26), rgba(var(--accent-rgb), 0.06)); box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.26), inset 0 1px #ffffff22; }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-mark i { display: block; width: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 80%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-mark i { box-shadow: 0 0 5px rgba(var(--accent-rgb), 0.8); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-mark i:nth-child(1) { height: 7px; opacity: .7; }
 .pulse-titlebar-mark i:nth-child(2) { height: 12px; }
 .pulse-titlebar-mark i:nth-child(3) { height: 5px; opacity: .55; }
@@ -33,6 +63,13 @@
   color: color-mix(in srgb, var(--accent) 82%, var(--text)); font-size: 8px; font-weight: 700; letter-spacing: .06em; line-height: 1;
   background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-version { border: 1px solid rgba(var(--accent-rgb), 0.3); color: var(--accent); background: rgba(var(--accent-rgb), 0.09); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-center { min-width: 0; display: flex; justify-content: center; align-items: center; }
 .pulse-titlebar-track {
   display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: min(52vw, 620px); height: 27px; padding: 0 13px;
@@ -42,23 +79,100 @@
   color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden;
   transition: border-color .18s ease, background-color .18s ease, color .18s ease, transform .18s ease;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-track { border: 1px solid rgba(var(--text-rgb), 0.1); background: linear-gradient(180deg, rgba(var(--panel-2-rgb), 0.56), rgba(var(--panel-rgb), 0.42)); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-track:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 36%, transparent); background: color-mix(in srgb, var(--accent) 9%, var(--panel-2)); transform: translateY(-1px); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-track:hover { border-color: rgba(var(--accent-rgb), 0.36); background: rgba(var(--accent-rgb), 0.09); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-track:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pulse-titlebar-track strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-size: 11px; font-weight: 600; }
 .pulse-titlebar-track em { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-style: normal; }
 .pulse-titlebar-kicker { flex: none; color: color-mix(in srgb, var(--accent) 76%, var(--muted)); font-size: 8px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-kicker { color: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-sep { flex: none; color: color-mix(in srgb, var(--text) 30%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-sep { color: rgba(var(--text-rgb), 0.3); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--muted) 70%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-dot { background: rgba(var(--muted-rgb), 0.7); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-track.is-playing .pulse-titlebar-dot { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 10px var(--accent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-track.is-playing .pulse-titlebar-dot { box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16), 0 0 10px var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-idle { display: inline-flex; align-items: center; gap: 7px; color: color-mix(in srgb, var(--muted) 72%, transparent); font-size: 10px; letter-spacing: .04em; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-idle { color: rgba(var(--muted-rgb), 0.72); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-idle i { width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 55%, var(--muted)); opacity: .7; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-idle i { background: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-controls { display: flex; align-self: stretch; }
 .pulse-titlebar-button {
   display: grid; place-items: center; width: 46px; height: 100%; border: 0; border-radius: 0; background: transparent; color: color-mix(in srgb, var(--text) 68%, var(--muted));
   transition: background-color .12s ease, color .12s ease;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-button { color: var(--text); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-button:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-button:hover { background: rgba(var(--text-rgb), 0.09); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-button:active { background: color-mix(in srgb, var(--text) 14%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-titlebar-button:active { background: rgba(var(--text-rgb), 0.14); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-titlebar-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .pulse-titlebar-close:hover { background: #e81123; color: #fff; }
 .pulse-titlebar-close:active { background: #c50f1f; color: #fff; }

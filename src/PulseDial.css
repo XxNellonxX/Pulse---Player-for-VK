@@ -1,7 +1,21 @@
 
 /* Dial: fixed tracks, small independent position changes. No blur, filters or animated page background. */
 .pulse-dial{overflow:visible;display:grid;contain:layout style;isolation:isolate;grid-template-columns:minmax(240px,315px) minmax(0,1fr);border-radius:22px;box-shadow:0 14px 45px #0002;background:linear-gradient(125deg,color-mix(in srgb,var(--panel) 88%,transparent),color-mix(in srgb,var(--panel-2) 71%,transparent));padding:clamp(18px,2.3vw,30px)}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-dial { background: linear-gradient(125deg,rgba(var(--panel-rgb), 0.88),rgba(var(--panel-2-rgb), 0.71)); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-dial::before{background:radial-gradient(ellipse at 15% 28%,color-mix(in srgb,var(--accent) 11%,transparent),transparent 49%);inset:0;z-index:-1}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-dial::before { background: radial-gradient(ellipse at 15% 28%,rgba(var(--accent-rgb), 0.11),transparent 49%); }
+}
+/* @legacy-fallback-end */
+
+
 .dial-stage{position:relative;aspect-ratio:1;width:100%;max-width:296px;align-self:center;min-width:0}
 .dial-face{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;pointer-events:none}
 .dial-face>.pulse-dial-view{width:100%;height:100%;margin:0;padding:0}
@@ -9,14 +23,42 @@
 .dial-glow{display:none}
 .pulse-dial-view{display:block;overflow:visible;width:100%;height:100%}
 .dial-rim{fill:none;stroke:color-mix(in srgb,var(--text) 8%,transparent);stroke-width:1}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .dial-rim { stroke: rgba(var(--text-rgb), 0.08); }
+}
+/* @legacy-fallback-end */
+
+
 .dial-channel{fill:none;stroke:color-mix(in srgb,var(--text) 8%,transparent);stroke-width:4.5}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .dial-channel { stroke: rgba(var(--text-rgb), 0.08); }
+}
+/* @legacy-fallback-end */
+
+
 .dial-tick{fill:color-mix(in srgb,var(--text) 30%,transparent)}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .dial-tick { fill: rgba(var(--text-rgb), 0.3); }
+}
+/* @legacy-fallback-end */
+
+
 .dial-knob{transition:none}
 .dial-knob circle:first-child{fill:var(--panel-3);stroke:var(--dial-color);stroke-width:2.5}
 .dial-ring:not(.is-dragging) .dial-knob circle:first-child{stroke-width:1.7}
 .dial-ring:not(.is-dragging) .dial-knob circle:last-child{opacity:.6}
 .dial-hit.svg-control{pointer-events:all;cursor:grab;touch-action:none}.dial-hit.svg-control:active{cursor:grabbing}
 .dial-core{fill:color-mix(in srgb,var(--panel) 90%,transparent);stroke:color-mix(in srgb,var(--text) 7%,transparent);stroke-width:.8}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .dial-core { fill: rgba(var(--panel-rgb), 0.9); stroke: rgba(var(--text-rgb), 0.07); }
+}
+/* @legacy-fallback-end */
+
+
 .dial-activity{font-size:7px;font-weight:700;letter-spacing:1.1px;fill:var(--muted)}
 .dial-status{font-size:7.2px;fill:var(--muted)}
 .dial-reading{font-size:12px;font-weight:650;fill:var(--text)}
@@ -28,13 +70,42 @@
 .dial-slider input{appearance:none;-webkit-appearance:none;width:100%;height:16px;background:transparent;accent-color:auto;cursor:ew-resize;margin:0}
 .dial-slider input{--dial-fill:50%}
 .dial-slider input::-webkit-slider-runnable-track{height:3px;border-radius:8px;background:linear-gradient(to right,var(--dial-color) var(--dial-fill),color-mix(in srgb,var(--dial-color) 16%,transparent) 0);opacity:.94}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .dial-slider input::-webkit-slider-runnable-track { background: linear-gradient(to right,var(--dial-color) var(--dial-fill),rgba(var(--accent-rgb), 0.16) 0); }
+}
+/* @legacy-fallback-end */
+
+
 .dial-slider input::-moz-range-track{height:3px;border-radius:8px;background:var(--dial-color);opacity:.77}
 .dial-slider input::-webkit-slider-thumb{appearance:none;width:10px;height:10px;margin-top:-3.5px;border-radius:50%;background:var(--panel-3);box-shadow:inset 0 0 0 2px var(--dial-color)}
 .dial-slider input::-moz-range-thumb{width:10px;height:10px;border-radius:50%;background:var(--panel-3);box-shadow:inset 0 0 0 2px var(--dial-color)}
-.dial-slider input:hover::-webkit-slider-thumb{outline:2px solid color-mix(in srgb,var(--dial-color) 24%,transparent)}.dial-slider input:focus-visible{outline:1px solid var(--dial-color);outline-offset:4px;border-radius:5px}
+.dial-slider input:hover::-webkit-slider-thumb{outline:2px solid color-mix(in srgb,var(--dial-color) 24%,transparent)}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .dial-slider input:hover::-webkit-slider-thumb { outline: 2px solid rgba(var(--accent-rgb), 0.24); }
+}
+/* @legacy-fallback-end */
+
+
+.dial-slider input:focus-visible{outline:1px solid var(--dial-color);outline-offset:4px;border-radius:5px}
 .dial-slider-hint{display:flex;justify-content:space-between;gap:12px;color:var(--muted)}.dial-slider-hint i{font-size:9px}
 .dial-sliders{gap:10px}.dial-slider input{min-height:20px}
 .dial-footnote{font-size:10.5px;line-height:1.65;margin-top:15px;padding-top:4px;border-top:1px solid color-mix(in srgb,var(--line) 53%,transparent)}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .dial-footnote { border-top: 1px solid rgba(var(--line-rgb), 0.53); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-dial>.dial-controls{min-width:0;display:flex;flex-direction:column}.dial-shuffle{background:color-mix(in srgb,var(--text) 4%,transparent)}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .dial-shuffle { background: rgba(var(--text-rgb), 0.04); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-dial>.dial-controls .eyebrow{display:none}.dial-controls::before{content:"Настроение";display:none}.dial-controls{display:grid;gap:0}.mood-settings{display:grid;grid-template-columns:minmax(210px,270px) minmax(0,1fr);width:100%}.mood-settings .pulse-dial-view{grid-column:1;grid-row:1/5;align-self:center;padding:16px;max-width:270px;margin:auto}.mood-settings>.dial-heading{grid-column:2;grid-row:1;padding:22px 24px 5px;margin:0}.mood-settings>.mood-settings-note{grid-column:2;grid-row:3;margin:0}.mood-settings>.dial-sliders{grid-column:2;grid-row:2;padding:0 24px;display:grid}.mood-settings>.dial-footnote{grid-column:2;grid-row:3;margin:15px 24px 0;padding-top:15px;border-top:1px solid var(--line);font-size:10.5px;line-height:1.65;color:var(--muted)}.pulse-dial>.dial-controls>.dial-heading{margin-bottom:12px}.dial-sliders{gap:12px}.dial-footnote{margin-top:14px}@media(max-width:780px){.pulse-dial{grid-template-columns:1fr}.dial-stage{max-width:245px}.mood-settings{grid-template-columns:1fr}.mood-settings>.pulse-dial-view{grid-column:1;grid-row:1}.mood-settings>.dial-heading{grid-column:1;grid-row:2}.mood-settings>.dial-sliders{grid-column:1;grid-row:3}.mood-settings>.dial-footnote{grid-column:1;grid-row:4}.mood-settings>.mood-settings-note{grid-column:1;grid-row:5}.mood-settings>.secondary-button{grid-column:1;grid-row:6}}
 

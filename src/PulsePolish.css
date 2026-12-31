@@ -2,6 +2,14 @@
 
 /* The graph owns its own strip below the scrub rail, outside the button rows. */
 .buffered-progress { --wave-ink: color-mix(in srgb, var(--accent) 72%, var(--text)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .buffered-progress { --wave-ink: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
+
 .buffered-progress .buffered-progress-row { align-items: start; }
 .buffered-progress .seek-clock { padding-top: 8px; line-height: 14px; }
 .buffered-progress .buffered-seekbar { height: 36px; --seek-position: 0%; }
@@ -13,9 +21,33 @@
 }
 .buffered-progress .seek-visualizer.is-active { opacity: 1; }
 .buffered-progress .buffer-status { color: color-mix(in srgb, var(--muted) 88%, transparent); font-size: 9px; opacity: .76; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .buffered-progress .buffer-status { color: rgba(var(--muted-rgb), 0.88); }
+}
+/* @legacy-fallback-end */
+
+
+
 .buffered-progress .seek-played { box-shadow: none; }
 .buffered-progress .seek-rail { background: color-mix(in srgb, var(--text) 10%, var(--panel)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .buffered-progress .seek-rail { background: var(--panel); }
+}
+/* @legacy-fallback-end */
+
+
+
 .buffered-progress .seek-buffer-segment { background: color-mix(in srgb, var(--text) 25%, var(--panel)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .buffered-progress .seek-buffer-segment { background: var(--panel); }
+}
+/* @legacy-fallback-end */
+
+
+
 .buffered-progress .seek-preview { bottom: 58px; }
 
 /* Typography identifies the provider; no extra logo competes with the track. */
@@ -25,7 +57,23 @@
   padding: 0 6px; border: 1px solid color-mix(in srgb, currentColor 17%, transparent); border-radius: 5px;
   background: color-mix(in srgb, currentColor 7%, transparent); font-size: 9px; font-weight: 650; letter-spacing: .07em; opacity: .78;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .track-row .source-mark { border: 1px solid transparent; background: transparent; }
+}
+/* @legacy-fallback-end */
+
+
+
 .track-row[data-source=vk] .track-source { color: color-mix(in srgb, #88b9df 82%, var(--text)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .track-row[data-source=vk] .track-source { color: #88b9df; }
+}
+/* @legacy-fallback-end */
+
+
+
 .track-row[data-source=soundcloud] .track-source { color: #ff9d76; }
 
 /* Pulse Mix source selector: a quiet inset switch, not a browser fieldset. */
@@ -35,11 +83,35 @@
 .mix-source-heading svg { color: var(--muted); }
 .mix-source-heading small { font-size: 10px; letter-spacing: .015em; color: var(--muted); }
 .mix-view .mix-source-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; max-width: 650px; padding: 4px; border: 1px solid var(--line-soft); border-radius: 13px; background: color-mix(in srgb, var(--panel) 83%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mix-view .mix-source-options { background: rgba(var(--panel-rgb), 0.83); }
+}
+/* @legacy-fallback-end */
+
+
+
 .mix-view .mix-source-options button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 11px 13px; border: 1px solid transparent; border-radius: 9px; background: transparent; box-shadow: none; color: var(--muted); }
 .mix-view .mix-source-options button strong { font-size: 12px; font-weight: 550; color: inherit; }
 .mix-view .mix-source-options button span { color: inherit; opacity: .75; font-size: 11px; line-height: 1.5; }
 .mix-view .mix-source-options button:hover { background: color-mix(in srgb, var(--text) 4%, transparent); color: var(--text); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mix-view .mix-source-options button:hover { background: rgba(var(--text-rgb), 0.04); }
+}
+/* @legacy-fallback-end */
+
+
+
 .mix-view .mix-source-options button[aria-pressed=true] { color: var(--text); background: var(--panel-2); border-color: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: 0 3px 12px #0002, inset 0 1px #ffffff08; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mix-view .mix-source-options button[aria-pressed=true] { border-color: rgba(var(--text-rgb), 0.09); }
+}
+/* @legacy-fallback-end */
+
+
+
 .mix-view .mix-source-options button[aria-pressed=true] strong { color: var(--accent-fg, var(--accent)); }
 .mix-view .mix-source-options button:focus-visible { outline-offset: 1px; }
 .mix-view .mix-source-field > p { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
@@ -50,10 +122,42 @@
 .volume-control:hover .volume-slider, .volume-control:focus-within .volume-slider { transform: translateY(0) scale(1); background: var(--panel-2); }
 .volume-slider::after { display: none; }
 .volume-slider::before { content: ''; position: absolute; left: calc(var(--volume-anchor) - 6px); bottom: -6px; width: 12px; height: 12px; transform: rotate(45deg); border-right: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-radius: 0 0 3px 0; background: var(--panel-2); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .volume-slider::before { border-right: 1px solid rgba(var(--text-rgb), 0.14); border-bottom: 1px solid rgba(var(--text-rgb), 0.14); }
+}
+/* @legacy-fallback-end */
+
+
+
 .volume-slider .volume-tail { position: absolute; bottom: -12px; height: 11px; width: 2px; left: calc(var(--volume-anchor) - 1px); border-radius: 2px; background: linear-gradient(to bottom, var(--accent), color-mix(in srgb, var(--accent) 30%, transparent)); pointer-events: none; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .volume-slider .volume-tail { background: linear-gradient(to bottom, var(--accent), rgba(var(--accent-rgb), 0.3)); }
+}
+/* @legacy-fallback-end */
+
+
+
 .volume-slider .volume-slider-row input { -webkit-appearance: none; appearance: none; height: 18px !important; background: linear-gradient(90deg, var(--accent) var(--volume), color-mix(in srgb, var(--text) 16%, transparent) var(--volume)) center / 100% 3px no-repeat !important; border-radius: 5px; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .volume-slider .volume-slider-row input { background: linear-gradient(90deg, var(--accent) var(--volume), rgba(var(--text-rgb), 0.16) var(--volume)) center / 100% 3px no-repeat !important; }
+}
+/* @legacy-fallback-end */
+
+
+
 .volume-slider input::-webkit-slider-runnable-track { height: 3px; border-radius: 5px; background: transparent; }
 .volume-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--panel-2); background: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 80%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .volume-slider input::-webkit-slider-thumb { box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.8); }
+}
+/* @legacy-fallback-end */
+
+
+
 .volume-slider input::-moz-range-track { height: 3px; border: 0; background: transparent; }
 .volume-slider input::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--panel-2); background: var(--accent); }
 .volume-slider input:focus-visible { outline-offset: 4px; border-radius: 4px; }

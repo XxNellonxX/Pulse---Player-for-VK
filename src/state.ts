@@ -7,7 +7,7 @@ import { normalizeLanguageFields, preserveLanguageFields } from './shared/langua
 export const defaultSettings: AppSettings = {
   theme: 'dark', style: 'minimal', accent: '#bdff62', density: 'comfortable', textScale: 1,
   reducedMotion: false, volume: 0.7, repeat: 'off', shuffle: false, closeToTray: false,
-  autoplay: false, autoSkip: true, equalizer: normalizeEqualizer(undefined), visualizerEnabled: false, ambientEffects: true, preferSoundCloud: true, preferExplicit: false,
+  autoplay: false, autoSkip: true, equalizer: normalizeEqualizer(undefined), visualizerEnabled: true, ambientEffects: true, preferSoundCloud: true, preferExplicit: false,
   networkBypass: false,
 }
 export const initialState: PersistedState = {
@@ -30,7 +30,8 @@ export function normalizeSettings(value: unknown): AppSettings {
     closeToTray: input.closeToTray === true, autoplay: input.autoplay === true,
     autoSkip: typeof input.autoSkip === 'boolean' ? input.autoSkip : defaultSettings.autoSkip,
     equalizer: normalizeEqualizer(input.equalizer),
-    visualizerEnabled: input.visualizerEnabled === true,
+    // Живой звук is part of the player now: keep it on for every saved profile.
+    visualizerEnabled: true,
     ambientEffects: input.ambientEffects !== false,
     // Retain the legacy field for profile compatibility, but do not restore
     // the removed uncensored mode from an older saved profile.

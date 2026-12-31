@@ -478,10 +478,13 @@ async fn open_with_policy(
     policy: WindowPolicy,
     refresh: bool,
 ) -> Result<VkStatus, String> {
+    // Tauri's own flag only admits Android 12L+, although the windowed login
+    // is a plain second Activity with its own WebView and works on older
+    // releases too (EMUI/HarmonyOS phones still report Android 12). Attempt
+    // the window on every supported Android version; a real failure is
+    // reported by the window builder below.
     #[cfg(target_os = "android")]
-    if !app.supports_multiple_windows() {
-        return Err("Вход в VK во встроенном окне требует Android 12L или новее. Обновите систему или используйте импорт коллекции по ссылке.".into());
-    }
+    let _ = &app;
     let shared = app.state::<AppState>();
     let _opening = shared.vk_web_open_lock.lock().await;
     remember_enabled(&app, true)?;

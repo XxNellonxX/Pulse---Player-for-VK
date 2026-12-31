@@ -7,8 +7,22 @@
 .composer-scroll { padding: 24px 30px 26px; overflow-y: auto; min-height: 0; }
 .composer-identity { display: flex; align-items: center; gap: 24px; }
 .composer-cover { width: 146px; height: 146px; flex: none; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; isolation: isolate; overflow: hidden; border-radius: min(var(--radius),17px); color: var(--accent); background: radial-gradient(ellipse at 100% 0%,color-mix(in srgb,var(--accent) 23%,var(--panel-2)),var(--panel-3)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .composer-cover { background: radial-gradient(ellipse at 100% 0%,rgba(var(--accent-rgb), 0.23),var(--panel-3)); }
+}
+/* @legacy-fallback-end */
+
+
 .composer-cover>span:not(.artwork-container) { font-size: 8px; letter-spacing: .26em; font-weight: 600; }
 .composer-cover>i { position: absolute; z-index: -1; width: 135px; height: 135px; border: 1px solid color-mix(in srgb,var(--accent) 25%,transparent); border-radius: 50%; left: -75px; top: 55px; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .composer-cover>i { border: 1px solid rgba(var(--accent-rgb), 0.25); }
+}
+/* @legacy-fallback-end */
+
+
 .composer-cover>i:last-child { left: 80px; top: -70px; }
 .composer-cover.is-mosaic { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: repeat(2,minmax(0,1fr)); gap: 2px; }
 .composer-cover-tile { width: 100%; height: 100%; }
@@ -21,6 +35,13 @@
 .composer-destination { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 22px; }
 .composer-destination>button { display: flex; align-items: center; gap: 12px; padding: 13px 15px; text-align: left; border: 1px solid var(--line); border-radius: 11px; color: var(--muted); background: var(--panel-2); }
 .composer-destination>button.active { border-color: color-mix(in srgb,var(--accent) 55%,var(--line)); background: color-mix(in srgb,var(--accent) 6%,var(--panel-2)); color: var(--accent-fg,var(--accent)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .composer-destination>button.active { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.06); }
+}
+/* @legacy-fallback-end */
+
+
 .composer-destination>button>span { flex: 1; display: grid; gap: 4px; }
 .composer-destination strong { font-size: 12px; color: var(--text); font-weight: 500; }
 .composer-destination small { font-size: 10px; color: var(--muted); }
@@ -32,6 +53,13 @@
 .composer-section-heading h3>span { min-width: 19px; padding: 2px 5px; border-radius: 5px; text-align: center; color: var(--muted); background: var(--panel-3); font-size: 10px; }
 .composer-section-heading>small { font-size: 10px; color: var(--subtle); }
 .composer-track-scroll { overflow-y: auto; height: 288px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb,var(--bg) 24%,var(--panel)); padding: 4px; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .composer-track-scroll { background: var(--panel); }
+}
+/* @legacy-fallback-end */
+
+
 .composer-library .composer-track-scroll { height: 240px; margin-top: 9px; }
 .composer-selected-row,.composer-library-row { display: flex; align-items: center; gap: 8px; min-height: 53px; width: 100%; padding: 6px; border-radius: 8px; background: transparent; text-align: left; }
 .composer-selected-row:hover,.composer-library-row:hover:not(:disabled) { background: var(--panel-2); }
@@ -54,6 +82,13 @@
 .composer-language-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0 0 9px; }
 .composer-language-filter>button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 27px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: transparent; font-size: 10px; }
 .composer-language-filter>button.active { border-color: color-mix(in srgb,var(--accent) 55%,var(--line)); background: color-mix(in srgb,var(--accent) 7%,var(--panel)); color: var(--accent-fg,var(--accent)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .composer-language-filter>button.active { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.07); }
+}
+/* @legacy-fallback-end */
+
+
 .composer-language-filter>button.composer-language-add { margin-left: auto; color: var(--accent-fg,var(--accent)); }
 .composer-language-note { margin: -1px 0 9px; font-size: 10px; line-height: 1.6; color: var(--muted); }
 .composer-library:has(.composer-language-note) .composer-track-scroll { height: 179px; }

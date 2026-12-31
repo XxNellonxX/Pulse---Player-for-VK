@@ -5,23 +5,22 @@
 и 17 темами. Windows использует системный WebView2, macOS — WKWebView,
 Android — системный WebView.
 
-**[Pulse 1.0.2 для Windows и Android опубликован](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v1.0.2).**
+**[Pulse 1.0.3 для Windows и Android опубликован](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v1.0.3).**
 
-- [Windows x64 — установщик EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.2/VK.Player_1.0.2_x64-setup.exe).
-- [Android arm64 — APK](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.2/VK.Player_1.0.2_aarch64.apk).
-- [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.2](docs/releases/1.0.2.md).
+- [Windows x64 — установщик EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.3/VK.Player_1.0.3_x64-setup.exe).
+- [Android arm64 — APK](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.3/VK.Player_1.0.3_aarch64.apk).
+- [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.3](docs/releases/1.0.3.md).
 
 Для обновления завершите Pulse и установите новую версию поверх предыдущей.
 Идентификатор приложения и папки данных остаются прежними. Библиотека и
 настройки сохраняются, сессия VK действует, пока её принимает VK.
 
-**В 1.0.2:** адаптеры VK понимают новый сборщик сайта rspack — снова работают
-вкладка «Сниппеты», добавление и удаление треков в «Моей музыке», плейлисты и
-карточки артистов; левая панель больше не обрезает кнопку «Аккаунт VK». На
-Android «Войти через VK» больше не закрывает приложение: открывается мобильная
-форма входа VK, после неё окно само переходит к музыке и импортирует
-коллекцию. [Описание 1.0.2](docs/releases/1.0.2.md) и
-[отчёт о проверке](docs/release-1.0.2-verification.md).
+**В 1.0.3:** переработан android-интерфейс — компактный полноэкранный плеер с
+живой лентой звука, плавные вкладки, кнопки и настройки со свайпом; вход через
+VK открывается на Android 12 / EMUI 14.2, а старый WebView получил совместимые
+градиенты, отступы и полифилы. SoundCloud подключает свои Client ID/Secret за
+пару кликов. [Описание 1.0.3](docs/releases/1.0.3.md) и
+[отчёт о проверке](docs/release-1.0.3-verification.md).
 
 **В 1.0.0 для Windows:** собственный заголовок окна Pulse, тонкая полоса
 прокрутки без плашки процентов, перемотка нажатием на строку текста, ускоренный

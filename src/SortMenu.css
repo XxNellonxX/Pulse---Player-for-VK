@@ -9,6 +9,13 @@
 .sort-menu-trigger:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .sort-menu-popup{position:fixed;z-index:65;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:13px;background:var(--panel);color:var(--text);box-shadow:0 14px 40px #00000026,0 3px 9px #00000012;animation:sort-menu-appear .13s ease-out;overscroll-behavior:contain;scrollbar-width:thin}
 .sort-menu-group+.sort-menu-group{margin-top:5px;padding-top:5px;border-top:1px solid color-mix(in srgb,var(--line) 72%,transparent)}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .sort-menu-group+.sort-menu-group { border-top: 1px solid rgba(var(--line-rgb), 0.72); }
+}
+/* @legacy-fallback-end */
+
+
 .sort-menu-group-label{padding:7px 9px 6px;font-size:calc(9px * var(--text-scale,1));font-weight:600;letter-spacing:.055em;color:var(--subtle)}
 .sort-menu-option{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:35px;padding:8px 9px;border-radius:8px;font-size:calc(11px * var(--text-scale,1));line-height:1.4;cursor:pointer;user-select:none;color:var(--muted);transition:background-color .1s ease,color .1s ease}
 .sort-menu-option>span{min-width:0;overflow-wrap:anywhere}
@@ -16,9 +23,23 @@
 .sort-menu-option.is-active{background:var(--panel-2);color:var(--text)}
 .sort-menu-option[aria-selected=true]{color:var(--text)}
 .sort-menu-option[aria-selected=true].is-active{background:color-mix(in srgb,var(--accent) 9%,var(--panel-2))}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .sort-menu-option[aria-selected=true].is-active { background: rgba(var(--accent-rgb), 0.09); }
+}
+/* @legacy-fallback-end */
+
+
 :root[data-theme=light] .sort-menu-popup{box-shadow:0 14px 38px #263b5a19,0 3px 9px #263b5a0c}
 :root[data-palette=contrast] .sort-menu-option.is-active{outline:1px solid var(--text);outline-offset:-1px}
 :root[data-palette=glass] .sort-menu-popup{background:color-mix(in srgb,var(--panel) 96%,#0b1627);border-color:color-mix(in srgb,var(--line) 80%,var(--text) 20%)}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  :root[data-palette=glass] .sort-menu-popup { background: var(--panel); border-color: var(--line); }
+}
+/* @legacy-fallback-end */
+
+
 @keyframes sort-menu-appear{from{opacity:0;transform:translateY(-3px) scale(.99)}to{opacity:1;transform:none}}
 @media(max-width:600px){.sort-menu-trigger{max-width:220px;font-size:calc(10px * var(--text-scale,1))}}
 @media(prefers-reduced-motion:reduce){.sort-menu-popup{animation:none}.sort-menu-trigger,.sort-menu-chevron,.sort-menu-option{transition:none}}

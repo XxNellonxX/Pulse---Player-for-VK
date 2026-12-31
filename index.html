@@ -5,6 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#0d1016" />
     <title>VK Player</title>
+    <script>
+      // Android 12L и старее поставляются со старым системным WebView. Без этих
+      // двух методов интерфейс падал ещё до отрисовки, и вход было невозможно открыть.
+      (function () {
+        var c = window.crypto || (window.crypto = {});
+        if (typeof c.randomUUID !== 'function') {
+          c.randomUUID = function () {
+            var bytes = new Uint8Array(16);
+            if (typeof c.getRandomValues === 'function') c.getRandomValues(bytes);
+            else for (var i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+            bytes[6] = (bytes[6] & 15) | 64;
+            bytes[8] = (bytes[8] & 63) | 128;
+            var hex = '';
+            for (var j = 0; j < 16; j++) hex += (bytes[j] + 256).toString(16).slice(1);
+            return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+          };
+        }
+        if (!Array.prototype.at) {
+          Object.defineProperty(Array.prototype, 'at', {
+            configurable: true,
+            writable: true,
+            value: function (index) {
+              var length = this.length >>> 0;
+              var relative = Number(index) || 0;
+              var k = relative >= 0 ? relative : length + relative;
+              return k < 0 || k >= length ? undefined : this[k];
+            },
+          });
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

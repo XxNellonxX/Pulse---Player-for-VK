@@ -15,9 +15,11 @@ declare global {
     PulseAndroid?: {
       updatePlayback(payload: string): void
       shareText(text: string, title: string): void
+      getInsets?(): string
     }
     __pulseNativeMedia?: (command: AndroidMediaCommand, positionMs?: number) => void
     __pulseAndroidBack?: () => boolean
+    __pulseApplyInsets?: (payload: string) => void
   }
 }
 
@@ -64,6 +66,20 @@ export function syncAndroidMedia(state: AndroidMediaState) {
 
 export function initAndroidBridge() {
   if (!isPulseAndroid()) return
+  const applyInsets = (payload?: string) => {
+    if (!payload) return
+    try {
+      const value = JSON.parse(payload) as { top?: number; bottom?: number; left?: number; right?: number }
+      const root = document.documentElement.style
+      const px = (input: unknown) => `${Math.max(0, Number.isFinite(Number(input)) ? Number(input) : 0).toFixed(1)}px`
+      root.setProperty('--pulse-inset-top', px(value.top))
+      root.setProperty('--pulse-inset-bottom', px(value.bottom))
+      root.setProperty('--pulse-inset-left', px(value.left))
+      root.setProperty('--pulse-inset-right', px(value.right))
+    } catch { /* Native insets are optional in browser previews. */ }
+  }
+  window.__pulseApplyInsets = applyInsets
+  try { applyInsets(window.PulseAndroid?.getInsets?.()) } catch { /* Keep CSS env() fallbacks. */ }
   window.__pulseNativeMedia = (command, positionMs = 0) => {
     window.dispatchEvent(new CustomEvent('pulse-android-media', { detail: { command, positionMs } }))
   }

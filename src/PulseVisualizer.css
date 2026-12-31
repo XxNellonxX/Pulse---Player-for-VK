@@ -5,6 +5,12 @@
   --pulse-ink: color-mix(in srgb, var(--accent) 76%, var(--text));
   transition: opacity 180ms ease;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer { --pulse-ink: var(--accent); }
+}
+/* @legacy-fallback-end */
+
 
 /* Compact equalizer used in menus and the floating player. */
 .pulse-visualizer.bars { align-items: center; justify-content: center; gap: clamp(1px, .32vw, 2.5px); padding: 0 4px; overflow: visible; }
@@ -16,29 +22,105 @@
   background: linear-gradient(to top, color-mix(in srgb, var(--accent) 32%, transparent), color-mix(in srgb, var(--accent) 84%, white) 70%, color-mix(in srgb, var(--accent) 62%, white));
   box-shadow: 0 0 calc(1px + var(--v) * 9px + var(--kick) * 2px) color-mix(in srgb, var(--accent) 42%, transparent);
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer.bars > i { background: linear-gradient(to top, rgba(var(--accent-rgb), 0.32), var(--accent) 70%, var(--accent)); box-shadow: 0 0 calc(1px + var(--v) * 9px + var(--kick) * 2px) rgba(var(--accent-rgb), 0.42); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-visualizer.bars[data-live=true] { filter: drop-shadow(0 0 calc(4px + var(--level) * 12px + var(--beat) * 5px) color-mix(in srgb, var(--accent) 25%, transparent)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer.bars[data-live=true] { filter: drop-shadow(0 0 calc(4px + var(--level) * 12px + var(--beat) * 5px) rgba(var(--accent-rgb), 0.25)); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-visualizer.bars[data-beat=true] > i { background: linear-gradient(to top, color-mix(in srgb, var(--accent) 42%, transparent), color-mix(in srgb, var(--accent) 72%, white), #fff); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer.bars[data-beat=true] > i { background: linear-gradient(to top, rgba(var(--accent-rgb), 0.42), var(--accent), #fff); }
+}
+/* @legacy-fallback-end */
+
 
 /* Live waveform under the scrub rail: crisp symmetric capsules around a fine
    horizon. A barely-there contour and wash add depth without hiding the rail. */
 .pulse-visualizer.ribbon { width: 100%; height: 100%; overflow: visible; }
 .spectrum-ribbon { display: block; width: 100%; height: 100%; overflow: visible; }
 .ribbon-baseline { stroke: color-mix(in srgb, var(--text) 20%, transparent); stroke-width: 1px; vector-effect: non-scaling-stroke; opacity: .5; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .ribbon-baseline { stroke: rgba(var(--text-rgb), 0.2); }
+}
+/* @legacy-fallback-end */
+
+
 .ribbon-bar {
   stroke: color-mix(in srgb, var(--accent) 72%, white); stroke-width: 2px; stroke-linecap: round; vector-effect: non-scaling-stroke;
   transform-box: fill-box; transform-origin: center; transform: scaleY(calc(.05 + var(--v) * .95));
   opacity: calc(.16 + var(--v) * .84);
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .ribbon-bar { stroke: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-front { fill: color-mix(in srgb, var(--accent) 6%, transparent); stroke: none; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-front { fill: rgba(var(--accent-rgb), 0.06); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-wash { fill: color-mix(in srgb, var(--accent) 3%, transparent); stroke: none; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-wash { fill: rgba(var(--accent-rgb), 0.03); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-trace {
   fill: none; stroke: color-mix(in srgb, var(--pulse-ink) 55%, white); stroke-width: 1px; vector-effect: non-scaling-stroke;
   stroke-linejoin: round; stroke-linecap: round; opacity: .56;
   filter: drop-shadow(0 0 2.6px color-mix(in srgb, var(--accent) 55%, transparent));
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-trace { stroke: var(--pulse-ink); filter: drop-shadow(0 0 2.6px rgba(var(--accent-rgb), 0.55)); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-ridge { fill: none; stroke: color-mix(in srgb, var(--accent) 42%, transparent); stroke-width: .8px; vector-effect: non-scaling-stroke; opacity: .42; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-ridge { stroke: rgba(var(--accent-rgb), 0.42); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-visualizer.ribbon[data-live=true] { filter: drop-shadow(0 0 calc(3px + var(--level) * 5px + var(--beat) * 4px) color-mix(in srgb, var(--accent) 34%, transparent)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer.ribbon[data-live=true] { filter: drop-shadow(0 0 calc(3px + var(--level) * 5px + var(--beat) * 4px) rgba(var(--accent-rgb), 0.34)); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-visualizer.ribbon[data-beat=true] .ribbon-bar { stroke: color-mix(in srgb, var(--accent) 70%, white); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer.ribbon[data-beat=true] .ribbon-bar { stroke: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-visualizer.ribbon[data-beat=true] .spectrum-trace { opacity: .82; stroke-width: 1.2px; }
 
 /* Tiny cover overlay in the floating widget. */
@@ -54,6 +136,13 @@
   box-shadow: 0 0 calc(1px + var(--v) * 5px + var(--beat) * 2px) color-mix(in srgb, var(--accent) 38%, transparent);
   opacity: calc(.46 + var(--v) * .54);
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .widget-voice > i { background: linear-gradient(to top, rgba(var(--accent-rgb), 0.44), var(--accent)); box-shadow: 0 0 calc(1px + var(--v) * 5px + var(--beat) * 2px) rgba(var(--accent-rgb), 0.38); }
+}
+/* @legacy-fallback-end */
+
+
 .widget-sheen {
   position: absolute; inset: 0; pointer-events: none;
   background:
@@ -61,7 +150,21 @@
     radial-gradient(circle at 50% 100%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 55%);
   opacity: calc(.13 + var(--level) * .52 + var(--beat) * .34);
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .widget-sheen { background: radial-gradient(ellipse at 50% 122%, rgba(var(--accent-rgb), 0.52), transparent 73%),
+    radial-gradient(circle at 50% 100%, rgba(var(--accent-rgb), 0.28), transparent 55%); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-visualizer.widget[data-beat=true] .widget-voice { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 56%, transparent)); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer.widget[data-beat=true] .widget-voice { filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.56)); }
+}
+/* @legacy-fallback-end */
+
 
 /* Pulse bloom around the artwork: a mirrored radial equalizer, falling peak
    sparks, a glass-smooth amplitude contour and beat-timed shock rings. */
@@ -69,39 +172,102 @@
   display: block; width: 100%; height: 100%;
   filter: drop-shadow(0 0 calc(6px + var(--level) * 18px + var(--beat) * 12px) color-mix(in srgb, var(--accent) 28%, transparent));
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer.rings { filter: drop-shadow(0 0 calc(6px + var(--level) * 18px + var(--beat) * 12px) rgba(var(--accent-rgb), 0.28)); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-rings { display: block; width: 100%; height: 100%; overflow: visible; }
 .spectrum-aura {
   opacity: calc(.2 + var(--low) * .34 + var(--beat) * .24); filter: blur(1.5px);
   transform-box: fill-box; transform-origin: center; transform: scale(calc(.94 + var(--low) * .04 + var(--beat) * .03));
 }
 .spectrum-baseline { fill: none; stroke: color-mix(in srgb, var(--text) 24%, transparent); stroke-width: .7px; vector-effect: non-scaling-stroke; opacity: .55; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-baseline { stroke: rgba(var(--text-rgb), 0.24); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-orbit {
   fill: none; stroke: color-mix(in srgb, var(--text) 34%, var(--accent)); stroke-width: .7px; vector-effect: non-scaling-stroke;
   stroke-linecap: round; transform-origin: 120px 120px;
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-orbit { stroke: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-orbit-1 { stroke-dasharray: .8 5.2; opacity: calc(.32 + var(--level) * .4 + var(--beat) * .12); transform: rotate(calc(var(--phase) * -.7deg)); }
 .spectrum-orbit-2 { stroke-dasharray: 1.1 6.8; opacity: calc(.2 + var(--level) * .3); transform: rotate(calc(var(--phase) * .45deg)); }
 .spectrum-shock { fill: none; stroke: color-mix(in srgb, var(--accent) 62%, white); stroke-width: .9px; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; pointer-events: none; }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-shock { stroke: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-shock-a { opacity: calc(var(--shock-a, 0) * .55); transform: scale(calc(1.3 - var(--shock-a, 0) * .45)); }
 .spectrum-shock-b { opacity: calc(var(--shock-b, 0) * .48); transform: scale(calc(1.3 - var(--shock-b, 0) * .45)); }
 .spectrum-halo { fill: none; stroke: color-mix(in srgb, var(--accent) 52%, var(--text)); stroke-width: .8px; vector-effect: non-scaling-stroke; stroke-linejoin: round; opacity: calc(.28 + var(--level) * .36); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-halo { stroke: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .spectrum-rings .spectrum-trace {
   fill: color-mix(in srgb, var(--accent) 6%, transparent); stroke: color-mix(in srgb, var(--accent) 68%, white);
   stroke-width: 1.35px; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round;
   filter: drop-shadow(0 0 calc(2px + var(--beat) * 4px) color-mix(in srgb, var(--accent) 60%, transparent));
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .spectrum-rings .spectrum-trace { fill: rgba(var(--accent-rgb), 0.06); stroke: var(--accent); filter: drop-shadow(0 0 calc(2px + var(--beat) * 4px) rgba(var(--accent-rgb), 0.6)); }
+}
+/* @legacy-fallback-end */
+
+
 .ring-spoke { --v: 0; --peak: 0; }
 .ring-bar {
   stroke: color-mix(in srgb, var(--accent) 74%, white); stroke-width: 2.1px; stroke-linecap: round; vector-effect: non-scaling-stroke;
   transform-box: view-box; transform-origin: 120px 38px; transform: scaleY(calc(.05 + var(--v) * .95));
   opacity: calc(.14 + var(--v) * .86);
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .ring-bar { stroke: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .ring-peak {
   fill: color-mix(in srgb, var(--accent) 40%, white); opacity: calc(.08 + var(--peak) * .92);
   transform: translateY(calc(var(--peak) * -30px));
   filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--accent) 72%, transparent));
 }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .ring-peak { fill: #fff; filter: drop-shadow(0 0 2.5px rgba(var(--accent-rgb), 0.72)); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-visualizer.rings[data-beat=true] .ring-bar { stroke: color-mix(in srgb, var(--accent) 55%, white); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .pulse-visualizer.rings[data-beat=true] .ring-bar { stroke: var(--accent); }
+}
+/* @legacy-fallback-end */
+
+
 .pulse-visualizer.rings[data-beat=true] .spectrum-trace { stroke-width: 1.7px; }
 
 .pulse-visualizer:not(.is-active) { opacity: .36; }

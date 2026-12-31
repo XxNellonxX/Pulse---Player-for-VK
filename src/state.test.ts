@@ -67,6 +67,8 @@ it('repairs legacy or malformed appearance settings without losing valid user pr
   expect(normalizeSettings({}).ambientEffects).toBe(true)
   expect(normalizeSettings({ ambientEffects: false }).ambientEffects).toBe(false)
   expect(normalizeSettings({ ambientEffects: 'off' }).ambientEffects).toBe(true)
+  expect(normalizeSettings({}).visualizerEnabled).toBe(true)
+  expect(normalizeSettings({ visualizerEnabled: false }).visualizerEnabled).toBe(true)
 })
 
 it('restores a saved equalizer without losing library metadata or settings', () => {

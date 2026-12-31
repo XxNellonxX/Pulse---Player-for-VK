@@ -3,12 +3,16 @@ package ru.vkplayer.desktop
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
@@ -22,6 +26,7 @@ class MainActivity : TauriActivity() {
 
   private var pulseWebView: WebView? = null
   private var askedForNotifications = false
+  @Volatile private var lastInsets = "{\"top\":0,\"bottom\":0,\"left\":0,\"right\":0}"
 
   override fun onCreate(savedInstanceState: Bundle?) {
     val existing = current
@@ -37,12 +42,37 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     current = this
+    // The player is always dark. Keep light icons on both bars and paint the
+    // area behind them so EMUI's light theme cannot turn the status bar white.
+    window.decorView.setBackgroundColor(Color.rgb(8, 10, 14))
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+      isAppearanceLightStatusBars = false
+      isAppearanceLightNavigationBars = false
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
   }
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     pulseWebView = webView
     webView.addJavascriptInterface(PulseBridge(), "PulseAndroid")
+    // Android WebView does not expose navigation-bar insets through CSS env().
+    // Send real insets in dp to the page so headers and the bottom dock never
+    // collide with the status or navigation bar (including 3-button mode).
+    ViewCompat.setOnApplyWindowInsetsListener(webView) { _, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+      val density = resources.displayMetrics.density.coerceAtLeast(1f)
+      lastInsets = JSONObject()
+        .put("top", (bars.top / density).toDouble())
+        .put("bottom", (maxOf(bars.bottom, ime.bottom) / density).toDouble())
+        .put("left", (bars.left / density).toDouble())
+        .put("right", (bars.right / density).toDouble())
+        .toString()
+      pushInsets()
+      insets
+    }
+    webView.requestApplyInsets()
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() = handlePulseBack()
     })
@@ -86,6 +116,12 @@ class MainActivity : TauriActivity() {
     web.post { web.evaluateJavascript(script, null) }
   }
 
+  private fun pushInsets() {
+    val web = pulseWebView ?: return
+    val script = "window.__pulseApplyInsets && window.__pulseApplyInsets(${JSONObject.quote(lastInsets)})"
+    web.post { web.evaluateJavascript(script, null) }
+  }
+
   private fun requestNotificationPermissionIfNeeded() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || askedForNotifications) return
     if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
@@ -94,6 +130,9 @@ class MainActivity : TauriActivity() {
   }
 
   private inner class PulseBridge {
+    @JavascriptInterface
+    fun getInsets(): String = lastInsets
+
     @JavascriptInterface
     fun updatePlayback(payload: String) {
       runOnUiThread {

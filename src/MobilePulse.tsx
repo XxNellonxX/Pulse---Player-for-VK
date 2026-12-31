@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowLeft, Bell, Check, ChevronRight, Cloud, CloudOff, Disc3, FileAudio,
   FolderOpen, History, Home, Library, ListMusic, LoaderCircle, LogIn, Mic2,
@@ -344,9 +344,18 @@ export function MobilePulse(props: MobilePulseProps) {
   else screen = libraryScreen
 
   const progress = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0
+  const tabIndex = Math.max(0, (['home', 'search', 'mix', 'library', 'profile'] as MobileTab[]).indexOf(tab))
+  const tabbar = <nav className="mp-tabbar" style={{ '--mp-tab': tabIndex } as CSSProperties} aria-label="Основная навигация">
+    <span className="mp-tab-indicator" aria-hidden="true" />
+    <button className={tab === 'home' ? 'active' : ''} aria-current={tab === 'home' ? 'page' : undefined} onClick={() => actions.onTab('home')}><Home size={22} /><span>Главная</span></button>
+    <button className={tab === 'search' ? 'active' : ''} aria-current={tab === 'search' ? 'page' : undefined} onClick={() => actions.onTab('search')}><Search size={22} /><span>Поиск</span></button>
+    <button className={tab === 'mix' ? 'active' : ''} aria-current={tab === 'mix' ? 'page' : undefined} onClick={() => actions.onTab('mix')}><Disc3 size={22} /><span>Микс</span></button>
+    <button className={tab === 'library' ? 'active' : ''} aria-current={tab === 'library' ? 'page' : undefined} onClick={() => actions.onTab('library')}><Library size={22} /><span>Библиотека</span></button>
+    <button className={tab === 'profile' ? 'active' : ''} aria-current={tab === 'profile' ? 'page' : undefined} onClick={() => actions.onTab('profile')}><UserRound size={22} /><span>Профиль</span></button>
+  </nav>
 
   return <div className="mp-shell">
-    <div className="mp-scroll" ref={scrollRef}>{screen}</div>
+    <div className="mp-scroll" ref={scrollRef}><div key={`${page}:${tab}:${selectedPlaylist?.id || ''}`} className="mp-screen-transition">{screen}</div></div>
     {current && <div className="mp-dock">
       <div className="mp-mini-player">
         <button className="mp-mini-main" onClick={actions.onOpenScene} aria-label={`Открыть плеер: ${current.title}`}>
@@ -357,21 +366,9 @@ export function MobilePulse(props: MobilePulseProps) {
         <button className="mp-mini-button" onClick={actions.onNext} aria-label="Следующий трек"><ChevronRight size={22} /></button>
         <span className="mp-mini-progress" aria-hidden="true"><i style={{ transform: `scaleX(${progress})` }} /></span>
       </div>
-      <nav className="mp-tabbar" aria-label="Основная навигация">
-        <button className={tab === 'home' ? 'active' : ''} onClick={() => actions.onTab('home')}><Home size={22} /><span>Главная</span></button>
-        <button className={tab === 'search' ? 'active' : ''} onClick={() => actions.onTab('search')}><Search size={22} /><span>Поиск</span></button>
-        <button className={tab === 'mix' ? 'active' : ''} onClick={() => actions.onTab('mix')}><Disc3 size={22} /><span>Микс</span></button>
-        <button className={tab === 'library' ? 'active' : ''} onClick={() => actions.onTab('library')}><Library size={22} /><span>Библиотека</span></button>
-        <button className={tab === 'profile' ? 'active' : ''} onClick={() => actions.onTab('profile')}><UserRound size={22} /><span>Профиль</span></button>
-      </nav>
+      {tabbar}
     </div>}
-    {!current && <div className="mp-dock is-empty"><nav className="mp-tabbar" aria-label="Основная навигация">
-      <button className={tab === 'home' ? 'active' : ''} onClick={() => actions.onTab('home')}><Home size={22} /><span>Главная</span></button>
-      <button className={tab === 'search' ? 'active' : ''} onClick={() => actions.onTab('search')}><Search size={22} /><span>Поиск</span></button>
-      <button className={tab === 'mix' ? 'active' : ''} onClick={() => actions.onTab('mix')}><Disc3 size={22} /><span>Микс</span></button>
-      <button className={tab === 'library' ? 'active' : ''} onClick={() => actions.onTab('library')}><Library size={22} /><span>Библиотека</span></button>
-      <button className={tab === 'profile' ? 'active' : ''} onClick={() => actions.onTab('profile')}><UserRound size={22} /><span>Профиль</span></button>
-    </nav></div>}
+    {!current && <div className="mp-dock is-empty">{tabbar}</div>}
     {actionTrack && <>
       <button className="mp-sheet-backdrop" onClick={actions.onCloseActions} aria-label="Закрыть меню трека" />
       <section className="mp-action-sheet" role="dialog" aria-modal="true" aria-label={`Действия с треком ${actionTrack.title}`}>
