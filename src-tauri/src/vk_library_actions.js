@@ -4,7 +4,7 @@
   'use strict';
   const w = window;
   if (w.top !== w || !['https://vk.com', 'https://vk.ru'].includes(location.origin)) return;
-  if (w.__PULSE_VK_LIBRARY_ACTIONS__?.version === 2) return;
+  if (w.__PULSE_VK_LIBRARY_ACTIONS__?.version === 3) return;
   const receipts = new Map();
   let runtime = null;
   let resolved = null;
@@ -74,10 +74,14 @@
   }
   function modules() {
     if (!runtime) {
-      if (!Array.isArray(w.webpackChunkvkweb)) throw new Error('website_changed');
-      // The normal chunk runtime callback exposes already-loaded modules;
-      // never evaluate downloaded code or inspect/export API credentials.
-      w.webpackChunkvkweb.push([[`pulse-library-${Date.now()}-${Math.random()}`], {}, require => { runtime = require; }]);
+      // VK migrated its website bundle from webpack to rspack (rspackChunkvk).
+      // The normal chunk callback exposes already-loaded modules in both
+      // runtimes; never evaluate downloaded code or inspect API credentials.
+      for (const global of [w.rspackChunkvk, w.webpackChunkvkweb, w.rspackChunkvkweb]) {
+        if (!global || typeof global.push !== 'function') continue;
+        try { global.push([[`pulse-library-${Date.now()}-${Math.random()}`], {}, require => { if (typeof require === 'function') runtime = require; }]); } catch { /* try the next runtime global */ }
+        if (typeof runtime === 'function' && runtime.m) break;
+      }
     }
     if (typeof runtime !== 'function' || !runtime.m) throw new Error('website_changed');
     // VK renumbers webpack modules between deployments. Prefer the last
@@ -97,7 +101,23 @@
     const service = find('ensureAudioPageMusicService', [534171, 810213], isFunction);
     const identity = find('MusicAudioIdentity', [907939, 522285], isFunction);
     const tuple = find('audioTupleToAudioObject', [975829, 640547], isFunction);
-    if (!tuple) throw new Error('website_changed');
+    // rspack mangles export names, so the tuple converter may not be found by
+    // name. Read the same public tuple slots the website adapter already uses;
+    // raw tuples and their access keys never leave this document.
+    const rawValue = (raw, utilsKey, fallback, names) => {
+      if (Array.isArray(raw)) { const configured = w.AudioUtils?.[utilsKey]; return raw[Number.isInteger(configured) ? configured : fallback]; }
+      if (raw && typeof raw === 'object') for (const name of names) if (raw[name] != null) return raw[name];
+      return undefined;
+    };
+    const fallbackToAudio = raw => {
+      if (!raw) return null;
+      const id = Number(rawValue(raw, 'AUDIO_ITEM_INDEX_ID', 0, ['id', 'audio_id', 'audioId']));
+      const ownerId = Number(rawValue(raw, 'AUDIO_ITEM_INDEX_OWNER_ID', 1, ['owner_id', 'ownerId']));
+      const accessKey = rawValue(raw, 'AUDIO_ITEM_INDEX_ACCESS_KEY', 24, ['access_key', 'accessKey']);
+      const trackCode = rawValue(raw, 'AUDIO_ITEM_INDEX_TRACK_CODE', 20, ['track_code', 'trackCode']);
+      return { id: Number.isSafeInteger(id) ? id : 0, ownerId: Number.isSafeInteger(ownerId) ? ownerId : 0, accessKey, trackCode };
+    };
+    const toAudio = tuple?.value || fallbackToAudio;
     // Preferred path: VK's owning service keeps its own pending cache and
     // emits the website's normal library events.
     let owning = null;
@@ -157,9 +177,9 @@
     resolved = {
       ...(service ? { ensureAudioPageMusicService: service.id } : {}),
       ...(identity ? { MusicAudioIdentity: identity.id } : {}),
-      audioTupleToAudioObject: tuple.id,
+      ...(tuple ? { audioTupleToAudioObject: tuple.id } : {}),
     };
-    return { Identity: identity?.value, toAudio: tuple.value, owning, api };
+    return { Identity: identity?.value, toAudio, owning, api };
   }
   function start(key, operation, id, expectedAccount) {
     if (typeof key !== 'string' || !key || key.length > 100 || !['add', 'delete'].includes(operation) || typeof id !== 'string' || !/^vk--?\d+-\d+$/.test(id) || id.length > 100 || account() !== expectedAccount || !expectedAccount) return false;
@@ -225,7 +245,7 @@
     return true;
   }
   Object.defineProperty(w, '__PULSE_VK_LIBRARY_ACTIONS__', { configurable: true, value: Object.freeze({
-    version: 2, start,
+    version: 3, start,
     read(key, expectedAccount) {
       const entry = receipts.get(key);
       if (!entry || account() !== expectedAccount || entry.account !== expectedAccount) return { complete: true, error: messages.session_changed };

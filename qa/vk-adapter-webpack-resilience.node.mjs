@@ -9,7 +9,7 @@ const settle = async () => { for (let turn = 0; turn < 12; turn++) await new Pro
 const saved = { id: 'vk-101-9000', title: 'Track 9000', artist: 'Artist', duration: 120, available: true, source: 'vk', url: 'vk-web://101/9000', remote: { ownerId: 101, audioId: 9000, inLibrary: true } };
 const apiRow = () => ({ id: 9000, owner_id: 101, artist: 'Artist', title: 'Track 9000', duration: 120, url: 'https://audio.example.test/full.mp3', audio_streams: [{ type: 'hls_ts', url: 'https://audio.example.test/full.m3u8' }], access_key: 'page-private-key' });
 
-function fixture(runtime) {
+function fixture(runtime, rspack = false) {
   const apiRequests = [], requests = [];
   const player = {};
   const window = {
@@ -17,7 +17,8 @@ function fixture(runtime) {
     ajax: { post(url, params, callbacks) { requests.push({ url, params }); /* Hold the catalogue so exact playback is independent. */ } },
   };
   window.top = window;
-  window.webpackChunkvkweb = { push: chunk => chunk[2](runtime) };
+  if (rspack) window.rspackChunkvk = { push: chunk => chunk[2](runtime) };
+  else window.webpackChunkvkweb = { push: chunk => chunk[2](runtime) };
   const direct = installDirectFixture(window);
   const sandbox = {
     window, URL, Date,
@@ -31,7 +32,7 @@ function fixture(runtime) {
 }
 
 test('playback discovers rotated AudioApi modules when known VK webpack ids are absent', async () => {
-  const audio = { getById: async params => { f.apiRequests.push(params); return [apiRow()]; } };
+  const audio = { add: async () => {}, delete: async () => {}, getById: async params => { f.apiRequests.push(params); return [apiRow()]; } };
   const runtime = key => {
     const id = String(key);
     if (id === '900001') return { ensureDIRootWebContainer: () => ({ resolve: token => token === 'audio' ? audio : {} }) };
@@ -74,4 +75,27 @@ test('playback ignores colliding known ids and verifies exports before selecting
   await settle();
   assert.equal(receipt.accepted, true, receipt.error);
   assert.equal(f.direct.playCalls, 1);
+});
+
+test('playback discovers minified AudioApi through rspack when webpackChunkvkweb is absent', async () => {
+  const audio = { add: async () => {}, delete: async () => {}, getById: async params => { f.apiRequests.push(params); return [apiRow()]; } };
+  class AudioApiClass {}
+  const runtime = key => {
+    const id = String(key);
+    if (id === '588653') return { ensureDIRootWebContainer: () => ({ resolve: token => token === AudioApiClass ? audio : {} }) };
+    if (id === '313754') return { B: AudioApiClass };
+    throw new Error('unexpected module ' + id);
+  };
+  runtime.m = {
+    588653: 'function te(){Directory root ensureDIRootWebContainer}',
+    313754: 'class D{get namespace(){return"audio"} getAudiosByArtist getSnippets searchArtists getById}',
+  };
+  const f = fixture(runtime, true);
+  await settle();
+  const receipt = f.api.command({ operation: 'play', id: saved.id });
+  await settle();
+  assert.equal(receipt.accepted, true, receipt.error);
+  assert.equal(f.direct.playCalls, 1);
+  assert.equal(f.direct.loads[0][0], 9000);
+  assert.deepEqual(f.apiRequests.map(request => request.audios), ['101_9000']);
 });

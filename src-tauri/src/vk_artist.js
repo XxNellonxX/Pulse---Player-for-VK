@@ -4,7 +4,7 @@
   'use strict';
   const w = window;
   if (w.top !== w || !['https://vk.com', 'https://vk.ru'].includes(location.origin)) return;
-  if (w.__PULSE_VK_ARTISTS__?.version === 4) return;
+  if (w.__PULSE_VK_ARTISTS__?.version === 5) return;
   const requests = new Map(), releases = new Map(), hydrated = new Map(), artistPages = new Map();
   let runtime, serviceCache;
   const current = () => Number(w.vk?.id) || 0;
@@ -22,7 +22,9 @@
   const runtimeKey = id => /^\d+$/.test(String(id)) && Number.isSafeInteger(Number(id)) ? Number(id) : id;
   function services() {
     if (serviceCache) return serviceCache;
-    if (!runtime) w.webpackChunkvkweb?.push([[`pulse-artists-${Date.now()}-${Math.random()}`], {}, require => { runtime = require; }]);
+    // VK migrated its website bundle from webpack to rspack (rspackChunkvk).
+    // Both runtimes expose the same chunk callback and module registry.
+    if (!runtime) for (const global of [w.rspackChunkvk, w.webpackChunkvkweb, w.rspackChunkvkweb]) { if (!global || typeof global.push !== 'function') continue; try { global.push([[`pulse-artists-${Date.now()}-${Math.random()}`], {}, require => { if (typeof require === 'function') runtime = require; }]); } catch { /* try the next runtime global */ } if (typeof runtime === 'function' && runtime.m) break; }
     if (typeof runtime !== 'function' || !runtime.m) throw new Error('Интерфейс артистов VK изменился. Повторите загрузку страницы VK.');
     const moduleWith = (names, knownIds, isValid) => {
       const wanted = Array.isArray(names) ? names : [names], tried = new Set();
@@ -349,7 +351,7 @@
     }
     throw new Error('Неизвестный раздел музыки.');
   }
-  Object.defineProperty(w, '__PULSE_VK_ARTISTS__', { configurable: true, value: Object.freeze({ version: 4,
+  Object.defineProperty(w, '__PULSE_VK_ARTISTS__', { configurable: true, value: Object.freeze({ version: 5,
     start(key, input, expected) {
       if (!expected || current() !== expected || typeof key !== 'string' || key.length > 100 || !input || typeof input !== 'object' || !w.__PULSE_VK_WEB__?.acceptSearch) return false;
       if (requests.has(key)) return true;

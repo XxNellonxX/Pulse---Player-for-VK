@@ -64,6 +64,7 @@
 .pulse-titlebar-close:active { background: #c50f1f; color: #fff; }
 
 :root[data-tauri-windows='true'] .app-shell { padding-top: 40px; }
+:root[data-tauri-windows='true'] .app-shell > .sidebar { height: calc(100vh - 60px); }
 :root[data-tauri-windows='true'] .queue-panel { top: 40px; }
 @media (max-width: 1100px) { .pulse-titlebar-kicker, .pulse-titlebar-sep { display: none; } }
 @media (max-width: 860px) { .pulse-titlebar-version { display: none; } }

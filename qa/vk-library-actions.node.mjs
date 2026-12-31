@@ -153,3 +153,43 @@ test('direct add without a new audio id fails closed and reports an unconfirmed 
   assert.equal(receipt.verified, false); assert.equal(receipt.uncertain, true); assert.match(receipt.error, /не подтвердил идентификатор/);
   assert.equal(f.apiCalls[0].method, 'audio.add');
 });
+
+test('rspack page resolves AudioApi by method shape when webpack globals and export names are gone', async () => {
+  const calls = [], timers = new Map(); let sequence = 0;
+  class AudioApiClass {}
+  const audioApi = {
+    async add(params) { calls.push({ method: 'add', params }); return { items: [{ new_audio_id: 88 }] }; },
+    async delete(params) { calls.push({ method: 'delete', params }); },
+    async getById() { return []; },
+  };
+  const container = { resolve: token => token === AudioApiClass ? audioApi : null };
+  const runtime = key => {
+    const id = String(key);
+    if (id === '588653') return { ensureDIRootWebContainer: () => container };
+    if (id === '313754') return { B: AudioApiClass };
+    throw new Error('unexpected module ' + id);
+  };
+  runtime.m = {
+    588653: 'function te(){Directory root provider ensureDIRootWebContainer}',
+    313754: 'class D{get namespace(){return"audio"} getAudiosByArtist getSnippets searchArtists getById}',
+  };
+  const w = { vk: { id: 42 }, rspackChunkvk: [], __PULSE_VK_WEB__: { async libraryAction(operation, id, owner, perform) {
+    const result = await perform([7, 42]);
+    return { ownerId: owner, audioId: operation === 'add' ? result.id : 7 };
+  } } };
+  w.top = w;
+  w.rspackChunkvk.push = input => { input[2](runtime); };
+  const context = vm.createContext({ window: w, location: { origin: 'https://vk.ru' }, setTimeout(fn, delay) { const key = ++sequence; timers.set(key, { fn, delay }); return key; }, clearTimeout(key) { timers.delete(key); } });
+  vm.runInContext(source, context);
+  const api = w.__PULSE_VK_LIBRARY_ACTIONS__;
+  assert.equal(api.start('r', 'add', 'vk-42-7', 42), true);
+  await settle();
+  const receipt = api.read('r', 42);
+  assert.equal(receipt.verified, true, receipt.error);
+  assert.equal(receipt.audioId, 88);
+  assert.equal(receipt.ownerId, 42);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'add');
+  assert.equal(calls[0].params.audio_id, 7);
+  assert.equal(calls[0].params.owner_id, 42);
+});

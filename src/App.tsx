@@ -26,6 +26,7 @@ import { musicSearchResults } from './musicSearch'
 import type { SearchScope } from './musicSearch'
 import { NavigationButtons, useNavigationHistory } from './NavigationHistory'
 import { isPulseAndroid } from './androidNative'
+import { MobilePulse, type MobileTab } from './MobilePulse'
 import { Notifications, useNotifications } from './Notifications'
 import { ArtistView } from './ArtistView'
 import { AccountShortcut } from './AccountShortcut'
@@ -105,6 +106,8 @@ function App() {
   const [playlistPickerTrack, setPlaylistPickerTrack] = useState<Track | null>(null)
   const [queueOpen, setQueueOpen] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
+  const [mobileTab, setMobileTab] = useState<MobileTab>('home')
+  const [mobileActionTrack, setMobileActionTrack] = useState<Track | null>(null)
   const [vkStatus, setVkStatus] = useState<VkStatus | null>(null)
   const [vkSearchTracks, setVkSearchTracks] = useState<Track[]>([])
   const [soundCloudSearchTracks, setSoundCloudSearchTracks] = useState<Track[]>([])
@@ -448,18 +451,24 @@ function App() {
     const onAndroidBack = () => {
       const menu = document.getElementById('pulse-page-menu')
       if (menu && !menu.hidden) { menu.hidden = true; return true }
+      if (mobileActionTrack) { setMobileActionTrack(null); return true }
       if (queueOpen || mobileNav || infoTrack || shareTrack || newPlaylistOpen || playlistPickerTrack || focusChooserOpen) {
         setQueueOpen(false); setMobileNav(false); setInfoTrack(null); setShareTrack(null); setNewPlaylistOpen(false); setPlaylistPickerTrack(null); setFocusChooserOpen(false)
         return true
       }
       if (sceneOpen) { setSceneOpen(false); return true }
       if (focusMode) { setFocusMode(null); return true }
+      if (isPulseAndroid()) {
+        if (page === 'playlists' && selectedPlaylist) { setSelectedPlaylist(null); return true }
+        if (['settings', 'upload', 'artist', 'updates', 'snippets', 'catalog', 'playlists', 'history', 'local'].includes(page)) { setPage(mobileTab === 'search' ? 'search' : mobileTab === 'mix' ? 'mix' : 'library'); return true }
+        if (mobileTab !== 'home') { setMobileTab('home'); setPage('library'); setSelectedPlaylist(null); return true }
+      }
       if (navigation.back) { navigation.goBack(); return true }
       return false
     }
     window.__pulseAndroidBack = onAndroidBack
     return () => { if (window.__pulseAndroidBack === onAndroidBack) delete window.__pulseAndroidBack }
-  }, [queueOpen, mobileNav, infoTrack, shareTrack, newPlaylistOpen, playlistPickerTrack, focusChooserOpen, sceneOpen, focusMode, navigation.back, navigation.goBack])
+  }, [queueOpen, mobileNav, infoTrack, shareTrack, newPlaylistOpen, playlistPickerTrack, focusChooserOpen, sceneOpen, focusMode, navigation.back, navigation.goBack, mobileActionTrack, mobileTab, page, selectedPlaylist])
 
   const trackById = useMemo(() => new Map(state.tracks.map(track => [track.id, track])), [state.tracks])
   const resolvedInfoTrack = infoTrack ? trackById.get(infoTrack.id) || infoTrack : null
@@ -665,7 +674,137 @@ function App() {
   }
   const togglePlay = (track: Track) => { if (state.currentTrackId === track.id) playback.toggle(); else { setState(prev => ({ ...prev, tracks: mergeTracks(prev.tracks, [track]) })); playback.playTrack(track.id, pageTracks.filter(item => canAttemptPlayback(item, state.settings)).map(item => item.id)) } }
 
+  const libraryTracks = useMemo(() => {
+    const imported = new Set((state.serviceImports || []).flatMap(collectionTrackIds))
+    return state.tracks.filter(track => track.source === 'local' || track.remote?.inLibrary !== false || imported.has(track.id))
+  }, [state.tracks, state.serviceImports])
+  const addedLibraryIds = new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary))
+  const mobileSearchBusy = searchScope === 'all' ? vkSearching : searchScope === 'soundcloud' ? soundCloudSearching : searchScope === 'yandex' ? yandexSearching : false
+  const mobileSearchError = searchScope === 'all' ? vkSearchError : searchScope === 'soundcloud' ? soundCloudSearchError : searchScope === 'yandex' ? yandexSearchError : ''
+  const mobileSearchNote = searchScope === 'all' ? (vkStatus?.state === 'connected' ? 'VK и ваша библиотека' : 'Библиотека Pulse. Подключите VK для глобального поиска.') : searchScope === 'soundcloud' ? 'Результаты SoundCloud' : searchScope === 'yandex' ? 'Результаты Яндекс Музыки' : 'Совпадения из вашей библиотеки'
+  const mobileSearchHasMore = searchScope === 'soundcloud' ? Boolean(soundCloudSearchCursor) : searchScope === 'yandex' ? yandexSearchHasMore : false
+  const mobileSearchMoreBusy = searchScope === 'soundcloud' ? soundCloudSearchMore : searchScope === 'yandex' ? yandexSearchMore : false
+  const mobileBasePage = (tab: MobileTab): Page => tab === 'search' ? 'search' : tab === 'mix' ? 'mix' : 'library'
+  const selectMobileTab = (tab: MobileTab) => {
+    setMobileTab(tab)
+    setSelectedPlaylist(null)
+    setInfoTrack(null)
+    setMobileActionTrack(null)
+    setPage(tab === 'search' ? 'search' : tab === 'mix' ? 'mix' : 'library')
+  }
+  const openMobilePage = (target: 'playlists' | 'history' | 'local' | 'upload' | 'updates' | 'snippets' | 'catalog') => {
+    setSelectedPlaylist(null)
+    setQuery('')
+    setInfoTrack(null)
+    setPage(target)
+  }
+  const openMobileSettings = (tab?: SettingsTab) => {
+    if (tab) setSettingsTab(tab)
+    setSelectedPlaylist(null)
+    setInfoTrack(null)
+    setPage('settings')
+  }
+  const mobileBack = () => {
+    if (page === 'playlists' && selectedPlaylist) { setSelectedPlaylist(null); return }
+    if (['settings', 'upload', 'artist', 'updates', 'snippets', 'catalog', 'playlists', 'history', 'local'].includes(page)) { setPage(mobileBasePage(mobileTab)); return }
+    if (mobileTab !== 'home') { selectMobileTab('home'); return }
+    setSelectedPlaylist(null)
+  }
+  const uploadView = <><MusicUploadView onConnect={connectVk} onFiles={() => void uploadFilesToVk()} onUrl={(url, destination, proxy) => void importFromUrl(url, destination, proxy)} connected={vkStatus?.state === 'connected'} busy={isUploading || isImporting || collectionImport.busy} progress={importProgress} report={uploadReport} /><ServicePlaylistImport busy={collectionImport.busy || isUploading || isImporting || isSyncing} initialService={importService} autoList={importAutoList} onImport={collectionImport.importCollection} onCancel={collectionImport.cancel} /><ImportedCollections key={`${vkStatus?.state}:${vkStatus?.user?.id}`} records={state.serviceImports || []} busy={collectionImport.busy} progress={collectionImport.progress} error={collectionImport.error} onCancel={collectionImport.cancel} onRetry={record => { void collectionImport.importCollection(record).catch(reason => showToast(reason instanceof Error ? reason.message : String(reason), 'error')) }} onSearch={entry => { setPage('search'); setSearchScope('all'); setQuery(`${entry.artists.join(', ')} ${entry.title}`) }} onChoose={(record, position, track) => setState(previous => ({ ...previous, tracks: mergeTracks(previous.tracks, [track]), serviceImports: (previous.serviceImports || []).map(r => r.id === record.id ? { ...r, entries: r.entries.map(e => e.position === position ? { ...e, trackId: track.id, resolution: 'matched', message: undefined } : e) } : r), playlists: previous.playlists.map(p => p.id === `import-${record.id}` ? { ...p, trackIds: record.entries.map(e => e.position === position ? track.id : e.trackId).filter((id): id is string => Boolean(id)) } : p) }))} canSync={vkCanEdit} onSync={saveImportedToVk} /></>
+  const artistView = <ArtistView key={vkStatus?.user?.id || 'disconnected'} request={page === 'updates' ? (artistRequest.action === 'updates' ? artistRequest : { action: 'updates' }) : page === 'snippets' ? { action: 'snippets' } : artistRequest} connected={vkStatus?.state === 'connected'} library={state.tracks} currentId={state.currentTrackId} playing={playback.playing} onNavigate={navigateArtist} onPlay={playArtistTrack} onAdd={track => track.source === 'soundcloud' ? addSoundCloudTrack(track) : addVkTrack(track)} addedTrackIds={new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary))} onSnippet={(track, from, to) => { setState(previous => ({ ...previous, tracks: mergeTracks(previous.tracks, [track]) })); playback.playSnippet(track.id, from, to) }} onConnect={() => void connectVk()} onConnectSoundCloud={async () => { const status = await window.desktop?.connectServiceImport?.({ service: 'soundcloud' }); if (!status?.soundcloud?.connected) throw new Error(status?.soundcloud?.message || 'Вход в SoundCloud не завершён.'); showToast('SoundCloud подключён. Подписки и новинки доступны в Pulse.', 'success') }} />
+  const catalogView = <CatalogView route={catalogRoute} onNavigate={setCatalogRoute} onSearchVk={value => { setPage('search'); setSelectedPlaylist(null); setSearchScope('all'); setQuery(value); setInfoTrack(null) }} />
+  const settingsView = <SettingsView previewEqualizer={equalizer => playback.previewEqualizer(equalizer)} settings={state.settings} tab={settingsTab} onTab={setSettingsTab} equalizerError={playback.equalizerError} update={updateSettings} vkStatus={vkStatus} onConnect={connectVk} onOpenVk={openVkMusic} onDisconnect={disconnectVk} busy={isConnecting || isSyncing} onSync={() => void syncVk()} />
+  const mixView = <MixView dial={dial} onDialChange={changeDial} onToggle={playback.toggle} addedTrackIds={new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary))} addingTrackIds={addingTrackIds} state={state} accountId={vkStatus?.user?.id} connected={vkStatus?.state === 'connected'} playing={playback.playing} currentId={state.currentTrackId} onPlay={playArtistTrack} onArtist={track => openArtist(track.artist, track.artistRefs?.[0])} onAdd={track => track.source === 'soundcloud' ? addSoundCloudTrack(track) : addVkTrack(track)} moods={moodProfiles} scConnected={typeof window.desktop?.searchSoundCloudTracks === 'function'} scSearch={typeof window.desktop?.searchSoundCloudTracks === 'function' ? (query, cursor) => window.desktop!.searchSoundCloudTracks!(query, cursor) : undefined} onQueue={addToQueue} onInfo={setInfoTrack} onShare={track => setShareTrack(track)} onConnect={connectVk} />
+  const overlays = <>
+    <QueuePanel open={queueOpen} tracks={queueTracks} currentIndex={currentInQueue} playing={playback.playing} currentId={state.currentTrackId} onClose={() => setQueueOpen(false)} onPlay={track => playback.playTrack(track.id)} onRemove={removeFromQueue} onMove={moveQueue} onClear={() => setState(prev => ({ ...prev, queue: [], currentTrackId: null }))} />
+    {resolvedInfoTrack && <TrackInfo key={resolvedInfoTrack.id} track={resolvedInfoTrack} sourceLabel={playback.current?.id === resolvedInfoTrack.id ? playback.sourceLabel : undefined} onSourceChanged={() => { if (playback.current?.id === resolvedInfoTrack.id) playback.reloadSource() }} onClose={() => setInfoTrack(null)} onArtist={() => openArtist(resolvedInfoTrack.artist, resolvedInfoTrack.artistRefs?.[0])} languagePending={trackLanguages.progress.active && trackLanguages.progress.currentId === resolvedInfoTrack.id} languageError={trackLanguages.errorFor(resolvedInfoTrack.id)} onShare={() => setShareTrack(resolvedInfoTrack)} onAnalyzeLanguage={() => trackLanguages.retry(resolvedInfoTrack.id)} />}
+    {shareTrack && <ShareTrack track={shareTrack} onClose={() => setShareTrack(null)} />}
+    {newPlaylistOpen && <PlaylistComposer key={`${vkStatus?.user?.id || 'local'}:${editingPlaylist || 'new'}`} tracks={state.tracks} initialPlaylist={state.playlists.find(item => item.id === editingPlaylist)} initialDestination={playlistDestination} canSyncVk={vkCanEdit} accountId={vkStatus?.user?.id} busy={isSyncing} languageProgress={trackLanguages.progress} languagePaused={trackLanguages.paused} onAnalyzeLanguages={trackLanguages.start} onCancelLanguageAnalysis={trackLanguages.cancel} onClose={() => { if (!isSyncing) setNewPlaylistOpen(false) }} onSave={savePlaylist} />}
+    {playlistPickerTrack && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setPlaylistPickerTrack(null) }}><div className="modal-card"><div className="modal-header"><div><p className="eyebrow">ДОБАВИТЬ ТРЕК</p><h2>Выберите плейлист</h2></div><button className="icon-button" onClick={() => setPlaylistPickerTrack(null)} aria-label="Закрыть"><X size={19} /></button></div><div className="playlist-picker">{state.playlists.map(playlist => <button key={playlist.id} disabled={isSyncing || playlist.trackIds.includes(playlistPickerTrack.id) || Boolean(playlist.remote && (!playlistPickerTrack.remote || !vkCanEdit || playlist.remote.ownerId !== vkStatus?.user?.id))} onClick={() => void addTrackToPlaylist(playlistPickerTrack, playlist.id)}><ListMusic size={17} /><span><strong>{playlist.title}</strong><small>{playlist.trackIds.includes(playlistPickerTrack.id) ? 'Уже в плейлисте' : playlist.remote ? 'VK' : 'На компьютере'} / {playlist.trackIds.length} треков</small></span><ChevronRight size={15} /></button>)}</div></div></div>}
+    <Notifications notices={notices} dismiss={dismissNotice} />
+  </>
+  const sceneLayers = <>
+    <PulseScene open={sceneOpen} focusLyrics={lyricsRequested} onShare={() => { if (playback.current) { setShareTrack(playback.current); setSceneOpen(false) } }} current={playback.current} queue={queueTracks} playing={playback.playing} buffering={playback.buffering} position={playback.position} duration={playback.duration} buffered={playback.buffered} bufferedAhead={playback.bufferedAhead} network={playback.network} getSpectrum={playback.getSpectrum} visualizerEnabled={state.settings.visualizerEnabled} onClose={() => setSceneOpen(false)} onToggle={playback.toggle} onPrevious={playback.previous} onNext={playback.next} onSeek={playback.seek} onArtist={() => playback.current && openArtist(playback.current.artist, playback.current.artistRefs?.[0])} onSelect={track => playback.playTrack(track.id)} /><SkipFeedback enabled={state.settings.autoSkip} currentId={state.currentTrackId || ''} onSelect={(track, failedId) => { if (!failedId || !playback.replaceFailed(failedId, track)) playback.playTrack(track.id) }} />{textMenu.menu && <TextSelectionMenu menu={textMenu.menu} onClose={textMenu.close} />}
+  </>
+  const mobileActions = {
+    onTab: selectMobileTab,
+    onBack: mobileBack,
+    onConnect: () => void connectVk(),
+    onSync: () => void syncVk(),
+    onOpenSettings: openMobileSettings,
+    onOpenPage: openMobilePage,
+    onOpenPlaylist: (id: string) => { setPage('playlists'); setSelectedPlaylist(id); setQuery('') },
+    onPlay: (track: Track, context: Track[]) => playArtistTrack(track, context),
+    onToggle: playback.toggle,
+    onNext: playback.next,
+    onOpenScene: () => { setLyricsRequested(false); setSceneOpen(true) },
+    onOpenLyrics: () => { setLyricsRequested(true); setSceneOpen(true) },
+    onAdd: (track: Track) => track.source === 'soundcloud' ? addSoundCloudTrack(track) : track.source === 'yandex' ? addYandexTrack(track) : addVkTrack(track),
+    onAddToPlaylist: (track: Track) => setPlaylistPickerTrack(track),
+    onQueue: addToQueue,
+    onShare: (track: Track) => setShareTrack(track),
+    onInfo: (track: Track) => setInfoTrack(track),
+    onArtist: openArtist,
+    onSearch: (value: string) => { setQuery(value); if (page !== 'search') { setPage('search'); setSelectedPlaylist(null) } },
+    onScope: (scope: SearchScope) => setSearchScope(scope),
+    onOpenSearch: (scope: SearchScope) => { setSearchScope(scope); setSelectedPlaylist(null); setPage('search'); setMobileTab('search') },
+    onLoadMoreSearch: () => { if (searchScope === 'soundcloud') void loadMoreSoundCloud(); else if (searchScope === 'yandex') void loadMoreYandex() },
+    onLoadMore: () => setVisibleCount(value => value + 120),
+    onRetrySearch: () => setSearchRetry(value => value + 1),
+    onShowMore: () => setVisibleCount(value => value + 120),
+    onNewPlaylist: newPlaylist,
+    onEditPlaylist: renameSelectedPlaylist,
+    onDeletePlaylist: () => { void deleteSelectedPlaylist() },
+    onOpenQueue: () => setQueueOpen(true),
+    onOpenVkMusic: () => void openVkMusic(),
+    onDisconnect: () => void disconnectVk(),
+    onOpenActions: (track: Track) => setMobileActionTrack(track),
+    onCloseActions: () => setMobileActionTrack(null),
+  }
+  const mobileShell = <div className="mp-android-root">
+    <MobilePulse
+      tab={mobileTab}
+      page={page}
+      query={query}
+      searchScope={searchScope}
+      searchBusy={mobileSearchBusy}
+      searchError={mobileSearchError}
+      searchNote={mobileSearchNote}
+      searchHasMore={mobileSearchHasMore}
+      searchMoreBusy={mobileSearchMoreBusy}
+      tracks={libraryTracks}
+      pageTracks={pageTracks}
+      playlists={state.playlists}
+      selectedPlaylist={activePlaylist || null}
+      canEditSelectedPlaylist={Boolean(canEditActivePlaylist)}
+      vkStatus={vkStatus}
+      connecting={isConnecting}
+      syncing={isSyncing}
+      isUploading={isUploading}
+      current={playback.current || null}
+      playing={playback.playing}
+      buffering={playback.buffering}
+      position={playback.position}
+      duration={playback.duration}
+      addedTrackIds={addedLibraryIds}
+      addingTrackIds={addingTrackIds}
+      visibleCount={visibleCount}
+      settings={state.settings}
+      version={appVersion}
+      appIcon={appIcon}
+      mixContent={mixView}
+      artistContent={artistView}
+      catalogContent={catalogView}
+      settingsContent={settingsView}
+      uploadContent={uploadView}
+      actionTrack={mobileActionTrack}
+      actions={mobileActions}
+    />
+    {overlays}
+    {sceneLayers}
+  </div>
   if (!ready) return <div className="boot-screen"><img className="app-logo" src={appIcon} alt="Pulse" /><span>Загружаем библиотеку…</span></div>
+  if (isPulseAndroid()) return mobileShell
   const enterFocus = async (mode: FocusMode) => { try { if (window.desktop?.setFocusWindowMode) await window.desktop.setFocusWindowMode(mode); setFocusMode(mode) } catch { showToast('Не удалось открыть компактное окно. Попробуйте ещё раз.') } }; const exitFocus = () => { setFocusMode(null); if (window.desktop?.setFocusWindowMode) void window.desktop.setFocusWindowMode('normal').catch(() => {}) }
   const content = <div className="app-shell" onContextMenu={openPageMenu}>
     {!focusMode && <PulseTitlebar current={playback.current} playing={playback.playing} onOpenScene={() => { setLyricsRequested(false); setSceneOpen(true) }} />}
@@ -686,15 +825,15 @@ function App() {
         {!['settings', 'artist', 'updates', 'snippets', 'catalog', 'mix'].includes(page) && <><div className="page-heading"><div><p className="eyebrow">{page === 'library' ? 'БИБЛИОТЕКА' : page === 'upload' ? 'VK MUSIC' : 'РАЗДЕЛ'}</p><h1>{activePageTitle}{activePlaylist?.remote && <span className="remote-badge">VK</span>}</h1><p className="page-description">{activePageDescription}</p></div><div className="heading-actions">{activePlaylist?.remote && !canEditActivePlaylist && <button className="secondary-button" onClick={openVkMusic}>Открыть в VK</button>}{page === 'playlists' && <><button className="secondary-button" onClick={newPlaylist}><Plus size={17} /> Новый плейлист</button>{selectedPlaylist && canEditActivePlaylist && <><button className="secondary-button" onClick={renameSelectedPlaylist}>Редактировать</button><button className="secondary-button danger-button" onClick={deleteSelectedPlaylist}><Trash2 size={16} /> Удалить</button></>}</>}{(page === 'library' || page === 'local') && <button className="primary-button" onClick={() => void (page === 'local' ? importFiles() : uploadFilesToVk())} disabled={isImporting || isUploading}><Upload size={17} /> {isImporting || isUploading ? 'Добавление…' : page === 'local' ? 'Добавить файлы' : 'Добавить в VK'}</button>}</div></div>
 
           {page === 'search' && <div className="search-tools"><div className="segmented search-scope" aria-label="Область поиска"><button className={searchScope === 'all' ? 'active' : ''} aria-pressed={searchScope === 'all'} onClick={() => setSearchScope('all')}>Вся музыка VK</button><button className={searchScope === 'mine' ? 'active' : ''} aria-pressed={searchScope === 'mine'} onClick={() => setSearchScope('mine')}>Моя музыка</button><button className={searchScope === 'soundcloud' ? 'active' : ''} aria-pressed={searchScope === 'soundcloud'} onClick={() => setSearchScope('soundcloud')}>SoundCloud</button><button className={searchScope === 'yandex' ? 'active' : ''} aria-pressed={searchScope === 'yandex'} onClick={() => setSearchScope('yandex')}>Яндекс Музыка</button></div>{query.trim() && searchScope === 'all' && <div className="search-status" role="status">{vkSearching ? <><RefreshCw size={14} className="spin" /> Ищем в VK…</> : vkSearchError ? <><CloudOff size={14} /><span>{vkSearchError}</span><button className="text-button" onClick={() => setSearchRetry(value => value + 1)}>Повторить поиск</button></> : vkStatus?.state !== 'connected' ? <span>Пока доступны совпадения из сохранённой музыки. Для глобального поиска подключите VK.</span> : <span>Результаты VK и совпадения из вашей библиотеки</span>}</div>}{query.trim() && searchScope === 'soundcloud' && <div className="search-status" role="status">{soundCloudSearching ? <><RefreshCw size={14} className="spin" /> Ищем в SoundCloud…</> : soundCloudSearchError ? <><CloudOff size={14} /><span>{soundCloudSearchError}</span><button className="text-button" onClick={() => setSearchRetry(value => value + 1)}>Повторить поиск</button></> : !window.desktop?.searchSoundCloudTracks ? <span>Поиск SoundCloud доступен только в настольной версии Pulse.</span> : <span>Результаты из SoundCloud</span>}</div>}{query.trim() && searchScope === 'yandex' && <div className="search-status" role="status">{yandexSearching ? <><RefreshCw size={14} className="spin" /> Ищем в Яндекс Музыке…</> : yandexSearchError ? <><CloudOff size={14} /><span>{yandexSearchError}</span><button className="text-button" onClick={() => setSearchRetry(value => value + 1)}>Повторить поиск</button></> : !window.desktop?.searchYandexTracks ? <span>Поиск в Яндекс Музыке доступен только в настольной версии Pulse.</span> : <span>Результаты из Яндекс Музыки. Полная версия зависит от доступа аккаунта, иначе играет 30-секундный фрагмент.</span>}</div>}</div>}
-          {page === 'playlists' && !selectedPlaylist ? <PlaylistOverview playlists={state.playlists} onOpen={id => setSelectedPlaylist(id)} onCreate={newPlaylist} /> : page === 'upload' ? <><MusicUploadView onConnect={connectVk} onFiles={() => void uploadFilesToVk()} onUrl={(url, destination, proxy) => void importFromUrl(url, destination, proxy)} connected={vkStatus?.state === 'connected'} busy={isUploading || isImporting || collectionImport.busy} progress={importProgress} report={uploadReport} /><ServicePlaylistImport busy={collectionImport.busy || isUploading || isImporting || isSyncing} initialService={importService} autoList={importAutoList} onImport={collectionImport.importCollection} onCancel={collectionImport.cancel} /><ImportedCollections key={`${vkStatus?.state}:${vkStatus?.user?.id}`} records={state.serviceImports || []} busy={collectionImport.busy} progress={collectionImport.progress} error={collectionImport.error} onCancel={collectionImport.cancel} onRetry={record => { void collectionImport.importCollection(record).catch(reason => showToast(reason instanceof Error ? reason.message : String(reason), 'error')) }} onSearch={entry => { setPage('search'); setSearchScope('all'); setQuery(`${entry.artists.join(', ')} ${entry.title}`) }} onChoose={(record, position, track) => setState(previous => ({ ...previous, tracks: mergeTracks(previous.tracks, [track]), serviceImports: (previous.serviceImports || []).map(r => r.id === record.id ? { ...r, entries: r.entries.map(e => e.position === position ? { ...e, trackId: track.id, resolution: 'matched', message: undefined } : e) } : r), playlists: previous.playlists.map(p => p.id === `import-${record.id}` ? { ...p, trackIds: record.entries.map(e => e.position === position ? track.id : e.trackId).filter((id): id is string => Boolean(id)) } : p) }))} canSync={vkCanEdit} onSync={saveImportedToVk} /></> : page === 'search' && !query.trim() ? <SearchLanding onFocus={() => document.getElementById('global-search')?.focus()} /> : <>
+          {page === 'playlists' && !selectedPlaylist ? <PlaylistOverview playlists={state.playlists} onOpen={id => setSelectedPlaylist(id)} onCreate={newPlaylist} /> : page === 'upload' ? uploadView : page === 'search' && !query.trim() ? <SearchLanding onFocus={() => document.getElementById('global-search')?.focus()} /> : <>
             {page === 'library' && state.tracks.length === 0 ? <EmptyLibrary onImport={() => void uploadFilesToVk()} onConnect={connectVk} onOpenVk={openVkMusic} connected={vkStatus?.state === 'connected'} /> : <div className="library-panel"><div className="panel-toolbar"><span className="result-count">{pageTracks.length} {pageTracks.length === 1 ? 'трек' : 'треков'}</span><div className="toolbar-actions"><SortMenu value={sort} onChange={setSort} options={[{ value: 'recent', label: page === 'search' ? 'Релевантность' : page === 'library' ? 'Как в VK' : page === 'playlists' ? 'Порядок плейлиста' : page === 'history' ? 'Порядок истории' : 'Недавно добавленные', group: 'Порядок коллекции' }, ...(page === 'library' ? [{ value: 'spotify' as const, label: 'Порядок импорта Spotify', group: 'Порядок коллекции' }, { value: 'yandex' as const, label: 'Порядок импорта Яндекс Музыки', group: 'Порядок коллекции' }] : []), { value: 'title', label: 'По названию', group: 'По имени' }, { value: 'artist', label: 'По исполнителю', group: 'По имени' }]} /></div></div>{pageTracks.length ? <div className="track-list" role="list" ref={currentTrackList}>{pageTracks.slice(0, visibleCount).map((track, index) => <TrackRow key={`${track.id}-${index}`} track={track} index={index} active={track.id === state.currentTrackId} playing={track.id === state.currentTrackId && playback.playing} onPlay={() => togglePlay(track)} onArtist={() => openArtist(track.artist, track.artistRefs?.[0])} onInfo={() => setInfoTrack(track)} onQueue={() => addToQueue(track)} onAttachSource={window.desktop?.attachVkSource && vkStatus?.state === 'connected' && track.source === 'vk' && track.remote?.inLibrary === true && track.remote.ownerId === vkStatus.user?.id ? () => void attachTrackSource(track) : undefined} onRemove={activePlaylist || track.source === 'local' || track.remote?.inLibrary !== false ? () => void removeTrackFromContext(track) : undefined} removeDisabled={isSyncing || Boolean((activePlaylist ? activePlaylist.remote && !canEditActivePlaylist : track.source === 'vk' && !vkCanEditTracks))} removeLabel={activePlaylist ? 'Убрать из плейлиста' : track.source === 'vk' ? 'Удалить из VK' : 'Убрать из библиотеки'} onAddVk={track.source === 'local' && vkStatus?.state === 'connected' && window.desktop?.uploadLocalTrackToVk ? () => void runMusicImport(() => window.desktop!.uploadLocalTrackToVk!(track.id), 'vk') : track.source === 'vk' && !track.remote?.inLibrary && vkCanEditTracks ? () => addVkTrack(track) : undefined} adding={addingTrackIds.has(track.id)} added={Boolean(addedAliases[track.id] && trackById.get(addedAliases[track.id])?.remote?.inLibrary) || Boolean(trackById.get(track.id)?.yandex?.inLibrary)} onAddPlaylist={state.playlists.length ? () => setPlaylistPickerTrack(track) : undefined} onAddSoundCloud={track.source === 'soundcloud' && track.soundcloud?.inLibrary !== true ? () => addSoundCloudTrack(track) : undefined} onAddYandex={track.source === 'yandex' && track.remote?.inLibrary !== true ? () => addYandexTrack(track) : undefined} onShare={() => setShareTrack(track)} />)}{pageTracks.length > visibleCount && <button className="secondary-button load-more" onClick={() => setVisibleCount(count => count + 120)}>Показать ещё / {pageTracks.length - visibleCount} треков</button>}{page === 'search' && searchScope === 'soundcloud' && soundCloudSearchCursor && <button type="button" className="secondary-button load-more" disabled={soundCloudSearchMore} onClick={() => void loadMoreSoundCloud()}>{soundCloudSearchMore ? 'Загружаем SoundCloud…' : 'Показать ещё из SoundCloud'}</button>}{page === 'search' && searchScope === 'yandex' && yandexSearchHasMore && <button type="button" className="secondary-button load-more" disabled={yandexSearchMore} onClick={() => void loadMoreYandex()}>{yandexSearchMore ? 'Загружаем Яндекс Музыку…' : 'Показать ещё из Яндекс Музыки'}</button>}</div> : <div className="empty-filter"><Search size={24} /><strong>{activePlaylist?.contentUnavailable ? 'VK ограничил доступ к плейлисту' : selectedPlaylist ? 'Плейлист пуст' : 'Ничего не найдено'}</strong><span>{activePlaylist?.contentUnavailable ? 'Название и обложка сохранены. Содержимое сейчас недоступно для вашего аккаунта в VK.' : selectedPlaylist ? 'Добавьте треки из библиотеки через меню «…».' : 'Попробуйте изменить запрос или импортировать аудиофайлы.'}</span>{selectedPlaylist && !activePlaylist?.contentUnavailable && <button className="secondary-button" onClick={() => setPage('library')}>Добавить треки из библиотеки</button>}</div>}</div>}
           </>}
         </>}
-        {['artist', 'updates', 'snippets'].includes(page) && <ArtistView key={vkStatus?.user?.id || 'disconnected'} request={page === 'updates' ? (artistRequest.action === 'updates' ? artistRequest : { action: 'updates' }) : page === 'snippets' ? { action: 'snippets' } : artistRequest} connected={vkStatus?.state === 'connected'} library={state.tracks} currentId={state.currentTrackId} playing={playback.playing} onNavigate={navigateArtist} onPlay={playArtistTrack} onAdd={track => track.source === 'soundcloud' ? addSoundCloudTrack(track) : addVkTrack(track)} addedTrackIds={new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary))} onSnippet={(track, from, to) => { setState(previous => ({ ...previous, tracks: mergeTracks(previous.tracks, [track]) })); playback.playSnippet(track.id, from, to) }} onConnect={() => void connectVk()} onConnectSoundCloud={async () => { const status = await window.desktop?.connectServiceImport?.({ service: 'soundcloud' }); if (!status?.soundcloud?.connected) throw new Error(status?.soundcloud?.message || 'Вход в SoundCloud не завершён.'); showToast('SoundCloud подключён. Подписки и новинки доступны в Pulse.', 'success') }} />}
-        {page === 'catalog' && <CatalogView route={catalogRoute} onNavigate={setCatalogRoute} onSearchVk={value => { setPage('search'); setSelectedPlaylist(null); setSearchScope('all'); setQuery(value); setInfoTrack(null) }} />}
-        {page === 'settings' && <SettingsView previewEqualizer={equalizer => playback.previewEqualizer(equalizer)} settings={state.settings} tab={settingsTab} onTab={setSettingsTab} equalizerError={playback.equalizerError} update={updateSettings} vkStatus={vkStatus} onConnect={connectVk} onOpenVk={openVkMusic} onDisconnect={disconnectVk} busy={isConnecting || isSyncing} onSync={() => void syncVk()} />}
+        {['artist', 'updates', 'snippets'].includes(page) && artistView}
+        {page === 'catalog' && catalogView}
+        {page === 'settings' && settingsView}
         </div>
-        {page === 'mix' && <MixView dial={dial} onDialChange={changeDial} onToggle={playback.toggle} addedTrackIds={new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary))} addingTrackIds={addingTrackIds} state={state} accountId={vkStatus?.user?.id} connected={vkStatus?.state === 'connected'} playing={playback.playing} currentId={state.currentTrackId} onPlay={playArtistTrack} onArtist={track => openArtist(track.artist, track.artistRefs?.[0])} onAdd={track => track.source === 'soundcloud' ? addSoundCloudTrack(track) : addVkTrack(track)} moods={moodProfiles} scConnected={typeof window.desktop?.searchSoundCloudTracks === 'function'} scSearch={typeof window.desktop?.searchSoundCloudTracks === 'function' ? (query, cursor) => window.desktop!.searchSoundCloudTracks!(query, cursor) : undefined} onQueue={addToQueue} onInfo={setInfoTrack} onShare={track => setShareTrack(track)} onConnect={connectVk} />}
+        {page === 'mix' && mixView}
       </div></div>
       <PlayerBar current={playback.current} playing={playback.playing} buffering={playback.buffering} advertising={playback.advertising} position={playback.position} duration={playback.duration} buffered={playback.buffered} bufferedAhead={playback.bufferedAhead} network={playback.network} volume={state.settings.volume} queueCount={queueTracks.length} onToggle={playback.toggle} onPrevious={playback.previous} onNext={playback.next} onSeek={playback.seek} onVolume={(volume, commit) => { pendingVolume.current = volume; playback.applyVolume(volume); if (commit) { if (volumeRelease.current) clearTimeout(volumeRelease.current); volumeRelease.current = setTimeout(() => { setState(prev => ({ ...prev, settings: { ...prev.settings, volume } })) }, 90) } }} onQueue={() => setQueueOpen(true)} canShuffle={(state.queue.length ? queueTracks : state.tracks.filter(track => track.source === 'local' || track.remote?.inLibrary !== false)).some(track => canAttemptPlayback(track, state.settings))} shuffle={state.settings.shuffle} repeat={state.settings.repeat} onShuffle={playback.toggleShuffle} onRepeat={() => updateSettings({ repeat: state.settings.repeat === 'off' ? 'all' : state.settings.repeat === 'all' ? 'one' : 'off' })} onArtist={() => playback.current && openArtist(playback.current.artist, playback.current.artistRefs?.[0])} onLyrics={() => { setLyricsRequested(true); setSceneOpen(true) }} onScene={() => { setLyricsRequested(false); setSceneOpen(true) }} onFocus={() => setFocusChooserOpen(true)} onToggleVisualizer={() => updateSettings({ visualizerEnabled: !state.settings.visualizerEnabled })} visualizerEnabled={state.settings.visualizerEnabled} visualizerError={playback.visualizerError} onInfo={() => { const track = playback.current; if (track) setInfoTrack(track) }} error={playback.error} onRetry={playback.retry} onDismissError={playback.clearError} />
     </main>

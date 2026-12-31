@@ -4,9 +4,9 @@
   'use strict';
   const w = window;
   if (w.top !== w || !['https://vk.com', 'https://vk.ru'].includes(location.origin)) return;
-  if (w.__PULSE_VK_PLAYLIST_ACTIONS__?.version === 1) return;
+  if (w.__PULSE_VK_PLAYLIST_ACTIONS__?.version === 2) return;
   const receipts = new Map();
-  let runtime, active, resolved;
+  let runtime, active, resolved, serviceCache;
   const account = () => Number(w.vk?.id) || 0;
   const messages = {
     session_changed: 'Сеанс VK изменился. Проверьте плейлист перед повтором.',
@@ -48,8 +48,15 @@
     return null;
   }
   function services() {
+    if (serviceCache) return serviceCache;
     if (!runtime) {
-      w.webpackChunkvkweb?.push([[`pulse-playlist-${Date.now()}-${Math.random()}`], {}, require => { runtime = require; }]);
+      // VK now serves its website bundle through rspack (rspackChunkvk); older
+      // pages still expose webpackChunkvkweb. Both offer the same chunk API.
+      for (const global of [w.rspackChunkvk, w.webpackChunkvkweb, w.rspackChunkvkweb]) {
+        if (!global || typeof global.push !== 'function') continue;
+        try { global.push([[`pulse-playlist-${Date.now()}-${Math.random()}`], {}, require => { if (typeof require === 'function') runtime = require; }]); } catch { /* try the next runtime global */ }
+        if (typeof runtime === 'function' && runtime.m) break;
+      }
     }
     if (typeof runtime !== 'function' || !runtime.m) throw new Error('website_changed');
     // Prefer the last verified ids, then VK's current known ids, then scan the
@@ -68,16 +75,52 @@
     const repo = find('AudioRepository', [25815, 65615], value => value != null);
     const apiModule = find('AudioApi', [848973, 518943], value => value != null);
     const tuple = find('audioTupleToAudioObject', [975829, 640547], value => typeof value === 'function');
-    if (!root || !repo || !apiModule || !tuple) throw new Error('website_changed');
-    resolved = { ensureDIRootWebContainer: root.id, AudioRepository: repo.id, AudioApi: apiModule.id, audioTupleToAudioObject: tuple.id };
-    const container = root.value();
-    const repository = container?.resolve(repo.value);
-    const api = container?.resolve(apiModule.value);
-    const toAudio = tuple.value;
-    if (typeof repository?.audioCreatePlaylist !== 'function' || typeof repository?.audioEditPlaylist !== 'function'
-      || !['deletePlaylist', 'getPlaylistById', 'getIdsBySource', 'addToPlaylist', 'removeFromPlaylist'].every(key => typeof api?.[key] === 'function')
-      || typeof toAudio !== 'function') throw new Error('website_changed');
-    return { repository, api, toAudio };
+    if (!root) throw new Error('website_changed');
+    let container = null;
+    try { container = root.value(); } catch { /* provider changed */ }
+    if (!container || typeof container.resolve !== 'function') throw new Error('website_changed');
+    const resolve = value => { if (value == null) return null; try { return container.resolve(value); } catch { return null; } };
+    const validRepository = value => typeof value?.audioCreatePlaylist === 'function' && typeof value?.audioEditPlaylist === 'function';
+    const validApi = value => ['deletePlaylist', 'getPlaylistById', 'getIdsBySource', 'addToPlaylist', 'removeFromPlaylist'].every(key => typeof value?.[key] === 'function');
+    let repository = resolve(repo?.value), api = resolve(apiModule?.value);
+    if (!validRepository(repository) || !validApi(api)) {
+      // rspack (VK's new website runtime) mangles exported class names. Resolve
+      // the same service classes by their public method surface instead.
+      const scan = (markers, check) => {
+        let ids; try { ids = Object.keys(runtime.m); } catch { return null; }
+        for (const id of ids) {
+          let source = ''; try { source = String(runtime.m[id]); } catch { continue; }
+          if (!markers.every(marker => source.includes(marker))) continue;
+          let module; try { module = runtime(runtimeKey(id)); } catch { continue; }
+          for (const value of Object.values(module || {})) {
+            if (typeof value !== 'function') continue;
+            const instance = resolve(value);
+            if (instance && check(instance)) return instance;
+          }
+        }
+        return null;
+      };
+      if (!validRepository(repository)) repository = scan(['audioCreatePlaylist', 'audioEditPlaylist'], validRepository);
+      if (!validApi(api)) api = scan(['getAudiosByArtist', 'getSnippets'], validApi);
+    }
+    if (!validRepository(repository) || !validApi(api)) throw new Error('website_changed');
+    // Read the public tuple slots when rspack hides VK's own converter.
+    const rawValue = (raw, utilsKey, fallback, names) => {
+      if (Array.isArray(raw)) { const configured = w.AudioUtils?.[utilsKey]; return raw[Number.isInteger(configured) ? configured : fallback]; }
+      if (raw && typeof raw === 'object') for (const name of names) if (raw[name] != null) return raw[name];
+      return undefined;
+    };
+    const fallbackToAudio = raw => {
+      if (!raw) return null;
+      const id = Number(rawValue(raw, 'AUDIO_ITEM_INDEX_ID', 0, ['id', 'audio_id', 'audioId']));
+      const ownerId = Number(rawValue(raw, 'AUDIO_ITEM_INDEX_OWNER_ID', 1, ['owner_id', 'ownerId']));
+      const accessKey = rawValue(raw, 'AUDIO_ITEM_INDEX_ACCESS_KEY', 24, ['access_key', 'accessKey']);
+      return { id: Number.isSafeInteger(id) ? id : 0, ownerId: Number.isSafeInteger(ownerId) ? ownerId : 0, accessKey };
+    };
+    const toAudio = tuple?.value || fallbackToAudio;
+    resolved = { ensureDIRootWebContainer: root.id, ...(repo ? { AudioRepository: repo.id } : {}), ...(apiModule ? { AudioApi: apiModule.id } : {}), ...(tuple ? { audioTupleToAudioObject: tuple.id } : {}) };
+    serviceCache = { repository, api, toAudio };
+    return serviceCache;
   }
   async function perform(entry, input, raws) {
     valid(entry);
@@ -172,7 +215,7 @@
     }).catch(error => finish({ error: messages[error?.message] || 'VK не подтвердил изменение плейлиста. Проверьте библиотеку перед повтором.', uncertain: entry.mayHaveChanged }));
     return true;
   }
-  Object.defineProperty(w, '__PULSE_VK_PLAYLIST_ACTIONS__', { configurable: true, value: Object.freeze({ version: 1, start,
+  Object.defineProperty(w, '__PULSE_VK_PLAYLIST_ACTIONS__', { configurable: true, value: Object.freeze({ version: 2, start,
     read(key, expectedAccount) { const entry = receipts.get(key); if (!entry || entry.account !== expectedAccount || account() !== expectedAccount) return { complete: true, error: messages.session_changed }; if (!entry.complete) return { complete: false }; receipts.delete(key); return { ...entry, timer: undefined, key: undefined, account: undefined }; },
     cancel(key, expectedAccount) { const entry = receipts.get(key); if (!entry || entry.account !== expectedAccount) return; entry.cancelled = true; clearTimeout(entry.timer); receipts.delete(key); if (active === key) active = null; },
   }) });

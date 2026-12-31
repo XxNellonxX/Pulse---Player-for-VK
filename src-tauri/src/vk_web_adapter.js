@@ -14,7 +14,7 @@
   'use strict';
   const w = window;
   if (w.top !== w || !/^https:\/\/(vk\.com|vk\.ru)(?:\/|$)/.test(w.location.href)) return;
-  if (w.__PULSE_VK_WEB__?.version === 2) {
+  if (w.__PULSE_VK_WEB__?.version === 3) {
     if (w.__PULSE_VK_WEB_RUN_ID != null) w.__PULSE_VK_WEB__.start(w.__PULSE_VK_WEB_RUN_ID, w.__PULSE_VK_WEB_CACHE, { full: w.__PULSE_VK_WEB_FULL_REFRESH === true });
     return;
   }
@@ -50,6 +50,7 @@
   let direct = null;
   let audioRuntime = null;
   let audioModules = null;
+  let audioShape = null;
   function directPlayer() {
     if (!direct) {
       if (typeof w.__PULSE_CREATE_DIRECT_AUDIO__ !== 'function') throw new Error('Прямой аудиоплеер не загрузился. Перезапустите Pulse.');
@@ -530,7 +531,15 @@
   function audioApi() {
     // Reuse the same session-owned AudioApi as the artist catalog. Its
     // getById call does not require scanning thousands of library entries.
-    if (!audioRuntime) w.webpackChunkvkweb?.push([[`pulse-audio-${Date.now()}-${Math.random()}`], {}, require => { audioRuntime = require; }]);
+    if (!audioRuntime) {
+      // VK migrated its website bundle to rspack (rspackChunkvk); older pages
+      // still expose webpackChunkvkweb. Both provide the same chunk callback.
+      for (const global of [w.rspackChunkvk, w.webpackChunkvkweb, w.rspackChunkvkweb]) {
+        if (!global || typeof global.push !== 'function') continue;
+        try { global.push([[`pulse-audio-${Date.now()}-${Math.random()}`], {}, require => { if (typeof require === 'function' && require.m) audioRuntime = require; }]); } catch { /* try the next runtime global */ }
+        if (typeof audioRuntime === 'function' && audioRuntime.m) break;
+      }
+    }
     if (typeof audioRuntime !== 'function' || !audioRuntime.m) return null;
     // VK occasionally renumbers webpack modules between deployments. Keep the
     // last known ids as the fast path, then find the same exported services by
@@ -556,6 +565,15 @@
       }
       return null;
     };
+    if (audioShape) {
+      try {
+        const container = audioRuntime(runtimeKey(audioShape.root))?.ensureDIRootWebContainer?.();
+        const tokenModule = audioRuntime(runtimeKey(audioShape.audio));
+        const api = container?.resolve?.(tokenModule?.[audioShape.key]);
+        if (typeof api?.getById === 'function') return api;
+      } catch { /* rediscover below */ }
+      audioShape = null;
+    }
     const cached = audioModules && audioRuntime.m[audioModules.root] && audioRuntime.m[audioModules.audio]
       ? {
           root: { id: audioModules.root, value: audioRuntime(runtimeKey(audioModules.root)) },
@@ -569,12 +587,33 @@
           const foundAudio = moduleWith('AudioApi', 848973);
           return foundRoot && foundAudio ? { root: foundRoot, audio: foundAudio } : null;
         })();
-    if (!root) { audioModules = null; return null; }
-    const container = root.root.value?.ensureDIRootWebContainer?.();
-    const api = container?.resolve?.(root.audio.value?.AudioApi);
-    if (typeof api?.getById !== 'function') { audioModules = null; return null; }
-    audioModules = { root: root.root.id, audio: root.audio.id };
-    return api;
+    if (root) {
+      const container = root.root.value?.ensureDIRootWebContainer?.();
+      const api = container?.resolve?.(root.audio.value?.AudioApi);
+      if (typeof api?.getById === 'function') { audioModules = { root: root.root.id, audio: root.audio.id }; return api; }
+    }
+    audioModules = null;
+    // rspack mangles exported class names. Keep the named root provider, then
+    // resolve the AudioApi class by its public method surface.
+    const rootModule = moduleWith('ensureDIRootWebContainer', 942698);
+    let container = null;
+    try { container = rootModule?.value?.ensureDIRootWebContainer?.(); } catch { /* provider changed */ }
+    if (!container || typeof container.resolve !== 'function') return null;
+    let shapeIds; try { shapeIds = Object.keys(audioRuntime.m); } catch { return null; }
+    for (const id of shapeIds) {
+      let source = ''; try { source = String(audioRuntime.m[id]); } catch { continue; }
+      if (!source.includes('getAudiosByArtist') || !source.includes('getSnippets')) continue;
+      let module; try { module = audioRuntime(runtimeKey(id)); } catch { continue; }
+      for (const [key, value] of Object.entries(module || {})) {
+        if (typeof value !== 'function') continue;
+        let candidate = null; try { candidate = container.resolve(value); } catch { candidate = null; }
+        if (candidate && typeof candidate.getById === 'function' && typeof candidate.add === 'function' && typeof candidate.delete === 'function') {
+          audioShape = { root: rootModule.id, audio: runtimeKey(id), key };
+          return candidate;
+        }
+      }
+    }
+    return null;
   }
   async function exactTuple(api, track, run, owner, timeout, initialAccess = '', legacyRaw = null) {
     const expected = { owner: integer(track.remote.ownerId), id: integer(track.remote.audioId) };
@@ -993,7 +1032,7 @@
     if (id && id !== desiredTrack && !catalogIds.has(id) && !searchTracks.has(id)) { knownTracks.delete(id); tuples.delete(id); }
   }
   const api = {
-    version: 2,
+    version: 3,
     start(runId, seed = null, options = {}) {
       const id = String(runId ?? '').slice(0, 200);
       if (id === state.runId && account === currentAccount()) return;

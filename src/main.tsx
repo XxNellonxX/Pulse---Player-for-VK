@@ -10,6 +10,7 @@ import './ShareTrack.css'
 import './Atelier.css'
 import './ControlsPolish.css'
 import './MobilePolish.css'
+import './MobilePulse.css'
 import './desktop'
 import { initAndroidBridge } from './androidNative'
 

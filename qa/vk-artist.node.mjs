@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../src-tauri/src/vk_artist.js', import.meta.url), 'utf8');
 const id = '6749485843676900230';
-function setup({ accountChange = false, followConfirmed = true, repeatedPage = false, missingHydration = false, wrongHydration = false, repeatArtistPage = false, overlapArtistPage = false, accountChangeOnTracks = false, invalidArtistPage = false, oversizedArtistPage = false, unknownArtistCount = false, moduleIds = 'legacy', missingCatalogModule = false, delayedModules = 0 } = {}) {
+function setup({ accountChange = false, followConfirmed = true, repeatedPage = false, missingHydration = false, wrongHydration = false, repeatArtistPage = false, overlapArtistPage = false, accountChangeOnTracks = false, invalidArtistPage = false, oversizedArtistPage = false, unknownArtistCount = false, moduleIds = 'legacy', missingCatalogModule = false, delayedModules = 0, rspack = false, minifiedExports = false } = {}) {
   let followed = false, blockCalls = 0, resolveId, fullRequests = 0, catalogCalls = 0, artistTrackCalls = 0, recommendationCalls = 0;
   const registered = [], row = { id: 1, owner_id: -200, artist: 'Daft Punk', title: 'Track', duration: 300, url: 'https://media.example/full.mp3', main_artists: [{ id, name: 'Daft Punk' }], access_key: 'secret' };
   const rawRelease = (n, type = 'single') => ({ id: n, owner_id: -200, title: `Release ${n}`, count: 1, type: 'album', album: { type }, main_artists: [{ id, name: 'Daft Punk' }], plays: 12345, access_key: 'release-secret', photo: { photo_600: 'https://cdn.example/image.jpg' } });
@@ -53,12 +53,21 @@ function setup({ accountChange = false, followConfirmed = true, repeatedPage = f
     renamed: { root: 930001, audio: 930002, catalog: 930003 },
   }[moduleIds];
   const renamedAudio = function MusicAudioService() {}, renamedCatalog = function MusicCatalogService() {};
-  const runtime = index => index === ids.root
+  const minifiedAudio = function AudioService() {}, minifiedCatalog = function CatalogService() {};
+  const runtime = index => minifiedExports
+    ? index === ids.root
+      ? { ensureDIRootWebContainer: () => ({ resolve: token => token === minifiedAudio ? audio : token === minifiedCatalog ? catalog : null }) }
+      : index === ids.audio
+        ? { B: minifiedAudio }
+        : { C: minifiedCatalog }
+    : index === ids.root
     ? { ensureDIRootWebContainer: () => ({ resolve: token => token === 'audio' || token === renamedAudio ? audio : token === 'catalog' || token === renamedCatalog ? catalog : null }) }
     : index === ids.audio
       ? moduleIds === 'renamed' ? { MusicAudioService: renamedAudio } : { AudioApi: 'audio' }
       : moduleIds === 'renamed' ? { MusicCatalogService: renamedCatalog } : { CatalogApi: 'catalog' };
-  const modules = moduleIds === 'rotated'
+  const modules = minifiedExports
+    ? { [ids.root]: 'function te(){Directory root ensureDIRootWebContainer}', [ids.audio]: 'class D{get namespace(){return"audio"} getAudiosByArtist getSnippets searchArtists getById}', [ids.catalog]: 'class K{getAudio getAudioArtist getSection getBlockItems}' }
+    : moduleIds === 'rotated'
     ? { [ids.root]: 'function ensureDIRootWebContainer(){}', [ids.audio]: 'class AudioApi {}', [ids.catalog]: 'class CatalogApi {}' }
     : moduleIds === 'renamed'
       ? { [ids.root]: 'function ensureDIRootWebContainer(){}', [ids.audio]: 'AudioApi getAudiosByArtist getSnippets getById', [ids.catalog]: 'CatalogApi getAudio getAudioArtist getSection getBlockItems' }
@@ -66,7 +75,8 @@ function setup({ accountChange = false, followConfirmed = true, repeatedPage = f
   if (missingCatalogModule) delete modules[ids.catalog];
   runtime.m = {};
   if (delayedModules) setTimeout(() => { runtime.m = { ...modules }; }, delayedModules); else runtime.m = { ...modules };
-  w = { vk: { id: 42 }, webpackChunkvkweb: { push: entry => entry[2](runtime) }, __PULSE_VK_WEB__: { acceptSearch: tuples => { registered.push(...tuples); return tuples.map(t => ({ id: `vk-${t[1]}-${t[0]}`, source: 'vk', title: t[3], artist: t[4], duration: t[5], url: `vk-web://${t[1]}/${t[0]}`, remote: { ownerId: t[1], audioId: t[0], inLibrary: false } })) } } };
+  const chunk = { push: entry => entry[2](runtime) };
+  w = { vk: { id: 42 }, ...(rspack ? { rspackChunkvk: chunk } : { webpackChunkvkweb: chunk }), __PULSE_VK_WEB__: { acceptSearch: tuples => { registered.push(...tuples); return tuples.map(t => ({ id: `vk-${t[1]}-${t[0]}`, source: 'vk', title: t[3], artist: t[4], duration: t[5], url: `vk-web://${t[1]}/${t[0]}`, remote: { ownerId: t[1], audioId: t[0], inLibrary: false } })) } } };
   w.top = w;
   const timers = new Set();
   const context = vm.createContext({ window: w, location: { origin: 'https://vk.ru' }, URL, Date, Math, Map, Set, Promise, Number, Object, Array, Error, String, document: { createElement: () => ({ set innerHTML(v) { this.value = v }, value: '' }) }, setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); timers.add(t); return t }, clearTimeout });
@@ -117,4 +127,5 @@ await test('snippets do not depend on CatalogApi being present', {missingCatalog
 await test('artist card reuses the session API client when CatalogApi module is absent', {missingCatalogModule:true}, async f => { const r = await f.request({action:'artist',artistId:id}); assert.equal(r.error,undefined); assert.equal(r.result.artist.id,id); assert.equal(r.result.artist.tracks.length,1); assert.equal(f.stats().catalogCalls,1); });
 await test('artist services are discovered by method shape when both export names change', {moduleIds:'renamed'}, async f => { const r = await f.request({action:'artist',artistId:id}); assert.equal(r.error,undefined); assert.equal(r.result.artist.id,id); assert.equal(f.stats().catalogCalls,1); });
 await test('artist services wait for late-loaded VK webpack modules before failing', {delayedModules:350}, async f => { const r = await f.request({action:'snippets'}); assert.equal(r.error,undefined); assert.equal(r.result.tracks.length,1); });
+await test('rspack page without webpackChunkvkweb resolves snippets and artist catalog by method shape', {rspack:true,minifiedExports:true}, async f => { const snippets=await f.request({action:'snippets'}); assert.equal(snippets.error,undefined); assert.equal(snippets.result.tracks.length,1); const artist=await f.request({action:'artist',artistId:id}); assert.equal(artist.error,undefined); assert.equal(artist.result.artist.id,id); assert.equal(f.stats().catalogCalls,1); });
 console.log(`${count} artist adapter checks passed`);

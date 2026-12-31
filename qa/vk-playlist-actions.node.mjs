@@ -79,3 +79,51 @@ test('playlist services resolve current, renamed and colliding VK webpack module
     assert.equal(f.calls.length, 1, moduleProfile);
   }
 });
+
+test('rspack page resolves playlist services by method shape without named exports or webpackChunkvkweb', async () => {
+  const calls = [], timers = new Map(); let nextTimer = 0;
+  let metadata = { owner_id: 42, id: 3, title: 'Old title', description: 'Old description' };
+  const raws = [{ id: 1, ownerId: 42, accessKey: 'private-key' }, { id: 2, ownerId: 42 }];
+  const repository = {
+    authService: { ensureUserId: () => 42 },
+    async audioCreatePlaylist(args) { calls.push({ method: 'create', args }); metadata = { owner_id: 42, id: 5, title: args.title, description: args.description }; return metadata; },
+    async audioEditPlaylist(args) { calls.push({ method: 'edit', args }); metadata = { ...metadata, title: args.title }; },
+  };
+  const api = {
+    async getPlaylistById() { return metadata; },
+    async getIdsBySource() { return { audios: [{ audio_id: '42_1' }, { audio_id: '42_2' }] }; },
+    async deletePlaylist(args) { calls.push({ method: 'delete', args }); },
+    async addToPlaylist(args) { calls.push({ method: 'add', args }); return [{ audio_id: 88 }]; },
+    async removeFromPlaylist(args) { calls.push({ method: 'remove', args }); },
+  };
+  class AudioRepositoryClass {}
+  class AudioApiClass {}
+  const container = { resolve: token => token === AudioRepositoryClass ? repository : token === AudioApiClass ? api : null };
+  const runtime = key => {
+    const id = String(key);
+    if (id === '588653') return { ensureDIRootWebContainer: () => container };
+    if (id === '708412') return { J: AudioRepositoryClass };
+    if (id === '313754') return { B: AudioApiClass };
+    throw new Error('unexpected module ' + id);
+  };
+  runtime.m = {
+    588653: 'function te(){Directory root ensureDIRootWebContainer}',
+    708412: 'class J{audioCreatePlaylist audioEditPlaylist getAudio getAudioArtist}',
+    313754: 'class D{get namespace(){return"audio"} getAudiosByArtist getSnippets searchArtists getById}',
+  };
+  const w = { vk: { id: 42 }, rspackChunkvk: [], __PULSE_VK_WEB__: { async playlistAction(_input, _owner, perform) { return perform(raws); } } };
+  w.top = w;
+  w.rspackChunkvk.push = value => { value[2](runtime); };
+  vm.runInContext(source, vm.createContext({ window: w, location: { origin: 'https://vk.ru' }, setTimeout(fn, delay) { const id = ++nextTimer; timers.set(id, { fn, delay }); return id; }, clearTimeout(id) { timers.delete(id); } }));
+  const action = w.__PULSE_VK_PLAYLIST_ACTIONS__;
+  assert.equal(action.start('r', input('create'), 42), true);
+  await settle();
+  const receipt = action.read('r', 42);
+  assert.equal(receipt.verified, true, receipt.error);
+  assert.equal(receipt.playlistId, 5);
+  assert.deepEqual([...receipt.trackIds], ['vk-42-1', 'vk-42-2']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'create');
+  assert.equal(calls[0].args.audio_ids, '42_1_private-key,42_2');
+  assert.doesNotMatch(JSON.stringify(receipt), /private-key|authService/);
+});

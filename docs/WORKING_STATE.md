@@ -322,3 +322,13 @@
 - `SHA256SUMS.txt` в ассетах заменён на файл с двумя суммами (Windows и Android), 190 байт, SHA-256 `e742a7fb2b240ef16b63a323a04a0cd45c9434bfa0c5df2267fda7ba29fce37f`. Windows-установщик не менялся.
 - В релизе теперь три ассета: `VK.Player_1.0.1_x64-setup.exe`, `VK.Player_1.0.1_aarch64.apk`, `SHA256SUMS.txt`. Описание релиза и заголовок обновлены через GitHub API на версию для Windows и Android; `docs/releases/1.0.1.md`, `docs/release-1.0.1-verification.md`, `README.md` и политика публикации в `AGENTS.md` приведены в соответствие.
 
+
+## 2026-12-31 — Pulse 1.0.2: rspack-адаптеры VK, левая панель, релиз
+
+- Жалоба пользователя: после обновления снова обрезан аккаунт VK внизу левой панели, не работает вкладка «Сниппеты», не добавляются треки. Причина VK: сайт перешёл со сборщика webpack на rspack (rspackChunkvk вместо webpackChunkvkweb), экспорт классов сокращён (AudioApi → { B }, AudioRepository → { J }, конвертер → { F }).
+- Исправлены src-tauri/src/vk_artist.js (v5), vk_library_actions.js (v3), vk_playlist_actions.js (v2), vk_web_adapter.js (v3): перебор глобалов рантайма с проверкой typeof global.push === "function" и поиск сервисов по публичным методам/слотам кортежа. Тесты qa/vk-*.node.mjs — 25 passed (добавлены rspack-фикстуры).
+- src/PulseTitlebar.css: sidebar height calc(100vh - 60px) на Windows — панель учитывает 40 px своей полосы заголовка. Проверено геометрией: sidebar 50–750 при окне 760, account 701–739.
+- src/MobilePulse.tsx и MobilePulse.css подключены к App.tsx (телефонный интерфейс Android). Исправлена CSS-ошибка lightningcss: media-правило с prefers-reduced-motion и классом .reduced-motion разбито на два блока; без этого vite build падал.
+- Новый скрипт qa/pc-vk-regression.mjs (CDP 9222, флаг --roundtrip добавляет и удаляет тестовый трек). Живой прогон на 1.0.2: все проверки PASS — сниппеты 60 треков, поиск 100, карточка Suzzy, add → ownedId vk-527739811-456244286, delete → 20 245 треков / 79 плейлистов.
+- Версия поднята до 1.0.2 (package.json, package-lock.json, Cargo.toml, Cargo.lock, tauri.conf.json, tauri.properties 1000002). Windows: npm run dist → release-tauri/VK Player_1.0.2_x64-setup.exe и копия VK.Player_1.0.2_x64-setup.exe, 109 788 541 байт, SHA-256 43ebde76a26d29c8f67e8c7cc0196bdebe97d2ce930161047f5e9d5afd607adb; release-tauri/SHA256SUMS.txt обновлён (пока только Windows).
+- Документы: docs/releases/1.0.2.md, docs/release-1.0.2-verification.md, README.md. Скрипт публикации: release-tauri/github-release-1.0.2-pc.mjs.
