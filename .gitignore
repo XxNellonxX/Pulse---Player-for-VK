@@ -40,3 +40,13 @@ src-tauri/resources/import-tools/deno
 src-tauri/resources/import-tools/*.LICENSE
 src-tauri/resources/import-tools/*.README
 src-tauri/resources/vk_hls.js
+
+# Native Android app (Kotlin/Compose, android-native/): sources are tracked,
+# build output, caches and local signing material are not.
+android-native/.gradle/
+android-native/.kotlin/
+android-native/build/
+android-native/app/build/
+android-native/local.properties
+android-native/**/*.jks
+android-native/**/*.keystore
