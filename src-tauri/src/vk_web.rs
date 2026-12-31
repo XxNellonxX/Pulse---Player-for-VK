@@ -60,6 +60,15 @@ pub struct WebSession {
     force_full: bool,
     spectrum_requested: bool,
     desktop_audio_requested: bool,
+    /// Android: the page in the window was requested with the desktop user
+    /// agent (the manual VK Music window, or a relaunch restoring the saved
+    /// session). VK's own sign-in form there is replaced by the mobile form.
+    desktop_surface: bool,
+    /// Android relaunch is reconnecting in the background: the window stays
+    /// behind the player until a page really is a sign-in screen.
+    quiet_restore: bool,
+    /// Consecutive polls in which a desktop page reported no account yet.
+    desktop_wait_polls: u32,
 }
 
 #[derive(Deserialize)]
@@ -116,47 +125,100 @@ fn mobile_vk_login_page(url: &url::Url) -> bool {
         && url.password().is_none()
 }
 
-/// Android only: asks the freshly loaded mobile VK page who is signed in and
-/// moves the window to the desktop audio page when the page reports a real
-/// account. A guest page (for example the public mobile catalogue) answers
-/// with zero and keeps the login form in front of the user.
-#[cfg(target_os = "android")]
-fn android_promote_vk_session(app: AppHandle, window: WebviewWindow, window_epoch: u64) {
-    tauri::async_runtime::spawn(async move {
-        let shared = app.state::<AppState>();
-        let pending = {
-            let session = shared.vk_web.lock().unwrap();
-            session.active && session.window_epoch == window_epoch && !session.desktop_audio_requested
-        };
-        if !pending {
-            return;
-        }
-        let script = "(()=>{try{const v=window.vk||{};return {id:Number(v.id)||0,acl:Array.isArray(v.acl)?v.acl.length:0};}catch(e){return {id:0,acl:0};}})()".to_string();
-        let Ok(value) = evaluate(&window, script).await else {
-            return;
-        };
-        let id = value.get("id").and_then(Value::as_i64).unwrap_or(0);
-        let acl = value.get("acl").and_then(Value::as_i64).unwrap_or(0);
-        if id <= 0 && acl <= 0 {
-            return;
-        }
-        let promote = {
-            let mut session = shared.vk_web.lock().unwrap();
-            if !session.active || session.window_epoch != window_epoch || session.desktop_audio_requested {
-                false
-            } else {
-                session.desktop_audio_requested = true;
-                session.stage = "syncing".into();
-                session.message = "Вход в VK выполнен. Открываем музыку…".into();
-                true
-            }
-        };
-        if promote {
-            crate::window_present::open_desktop_vk_audio(&window);
-            emit_update(&app, &shared, false);
-        }
-    });
+/// Android-only probe of the page that is currently in the VK window. The
+/// account id from the page context is not present on every page of the
+/// sign-in flow, so the shared WebView cookie jar (PulseAuth bridge in
+/// PulseWebActivity) answers as well.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const ANDROID_AUTH_PROBE: &str = "(()=>{try{const v=window.vk||{};let cookie=null;try{cookie=window.PulseAuth&&typeof window.PulseAuth.hasSession==='function'?!!window.PulseAuth.hasSession():null;}catch(e){cookie=null;}return {id:Number(v.id)||0,acl:Array.isArray(v.acl)?v.acl.length:0,cookie,host:String(location.hostname||''),path:String(location.pathname||'')};}catch(e){return {id:0,acl:0,cookie:null,host:'',path:''};}})()";
+
+/// Android signs in on VK's mobile site and then hands the same window over
+/// to the desktop audio page the collector understands. Promotion is decided
+/// from page evidence: an authenticated page context (`window.vk.id`), or a
+/// live VK session cookie while the window already shows a signed-in mobile
+/// page. Sign-in screens (m.vk.com/login, login.vk.*, id.vk.*) never promote,
+/// so the form stays in front of a user who still has to sign in.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn should_promote_android_login(id: i64, acl: i64, cookie: bool, host: &str, path: &str) -> bool {
+    if id > 0 || acl > 0 {
+        return true;
+    }
+    if !cookie || !matches!(host, "m.vk.com" | "m.vk.ru") {
+        return false;
+    }
+    let path = path.to_ascii_lowercase();
+    !(path == "/login" || path.starts_with("/login/") || path.starts_with("/login.php") || path.starts_with("/login?"))
 }
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn android_probe_promotes(value: &Value) -> bool {
+    should_promote_android_login(
+        web_integer(value.get("id").unwrap_or(&Value::Null)).unwrap_or(0),
+        web_integer(value.get("acl").unwrap_or(&Value::Null)).unwrap_or(0),
+        value.get("cookie").and_then(Value::as_bool).unwrap_or(false),
+        value.get("host").and_then(Value::as_str).unwrap_or(""),
+        value.get("path").and_then(Value::as_str).unwrap_or(""),
+    )
+}
+
+/// Mobile VK hosts are the phone layout, where the login form fits the screen.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn mobile_site_page(url: &url::Url) -> bool {
+    url.scheme() == "https" && matches!(url.host_str(), Some("m.vk.com" | "m.vk.ru"))
+}
+
+/// Moves the VK window to the desktop audio document once the account is
+/// confirmed. Returns whether this call performed the hand-off.
+#[cfg(target_os = "android")]
+fn android_promote_session(app: &AppHandle, window: &WebviewWindow, window_epoch: u64) -> bool {
+    let shared = app.state::<AppState>();
+    let promote = {
+        let mut session = shared.vk_web.lock().unwrap();
+        if !session.active || session.window_epoch != window_epoch || session.desktop_audio_requested {
+            false
+        } else {
+            session.desktop_audio_requested = true;
+            session.desktop_surface = true;
+            session.stage = "syncing".into();
+            session.message = "Вход в VK выполнен. Открываем музыку…".into();
+            true
+        }
+    };
+    if promote {
+        crate::window_present::open_desktop_vk_audio(window);
+        emit_update(app, &shared, false);
+    }
+    promote
+}
+
+#[cfg(target_os = "android")]
+fn android_promote_after_probe(app: &AppHandle, window: &WebviewWindow, window_epoch: u64, value: &Value) -> bool {
+    android_probe_promotes(value) && android_promote_session(app, window, window_epoch)
+}
+
+/// A screen where VK asks for credentials: the dedicated sign-in hosts and
+/// the mobile login route. The signed-in mobile feed between the phone form
+/// and the desktop hand-off is not a sign-in screen.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn login_screen_url(url: &url::Url) -> bool {
+    if allowed_origin(url) {
+        return false;
+    }
+    match url.host_str() {
+        Some("m.vk.com" | "m.vk.ru") => {
+            let path = url.path().to_ascii_lowercase();
+            path == "/login" || path.starts_with("/login/") || path.starts_with("/login.php")
+        }
+        Some("login.vk.com" | "login.vk.ru" | "id.vk.com" | "id.vk.ru") => true,
+        _ => false,
+    }
+}
+
+/// Consecutive half-second polls without an account on a desktop VK page
+/// before its sign-in form is answered with the mobile login page. A page
+/// that is only still booting reports the account on the next polls.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const ANDROID_DESKTOP_SIGN_IN_POLLS: u32 = 8;
 
 fn session_path(app: &AppHandle) -> std::path::PathBuf {
     crate::data_dir(app).join("vk-web-session.json")
@@ -454,7 +516,13 @@ fn navigation_started(app: &AppHandle, window_epoch: u64, needs_login: bool) {
         session.stage = "waiting-login".into();
         session.message =
             "Завершите вход в официальном окне VK. Музыка загрузится автоматически.".into();
-        login_visibility(&mut session, false, true)
+        // A quiet restore keeps the window behind the player until the page
+        // actually finished loading and its sign-in evidence was read.
+        if session.quiet_restore {
+            None
+        } else {
+            login_visibility(&mut session, false, true)
+        }
     } else {
         None
     };
@@ -466,17 +534,26 @@ fn navigation_started(app: &AppHandle, window_epoch: u64, needs_login: bool) {
 }
 
 pub async fn open(app: AppHandle, refresh: bool) -> Result<VkStatus, String> {
-    open_with_policy(app, WindowPolicy::LoginOnly, refresh).await
+    open_with_policy(app, WindowPolicy::LoginOnly, refresh, false).await
 }
 
 pub async fn open_manual(app: AppHandle) -> Result<VkStatus, String> {
-    open_with_policy(app, WindowPolicy::Manual, false).await
+    open_with_policy(app, WindowPolicy::Manual, false, false).await
+}
+
+/// Android relaunch after the process was removed from recents: reopen the VK
+/// page quietly behind the player and hand the screen straight back to Pulse.
+/// The page only comes to front when VK actually needs credentials again.
+#[cfg(target_os = "android")]
+async fn restore_session(app: AppHandle) -> Result<VkStatus, String> {
+    open_with_policy(app, WindowPolicy::LoginOnly, false, true).await
 }
 
 async fn open_with_policy(
     app: AppHandle,
     policy: WindowPolicy,
     refresh: bool,
+    restore: bool,
 ) -> Result<VkStatus, String> {
     // Tauri's own flag only admits Android 12L+, although the windowed login
     // is a plain second Activity with its own WebView and works on older
@@ -494,6 +571,7 @@ async fn open_with_policy(
         // already established, so only a real login page must come forward.
         #[cfg(target_os = "android")]
         let login_page = policy == WindowPolicy::LoginOnly
+            && !restore
             && window.url().ok().is_some_and(|url| !allowed_origin(&url));
         #[cfg(not(target_os = "android"))]
         let login_page = false;
@@ -523,7 +601,7 @@ async fn open_with_policy(
                 session.window_policy = WindowPolicy::LoginOnly;
                 session.login_window_visible = true;
                 Some(plan_visibility(&mut session, WindowVisibility::Show))
-            } else if session.stage == "waiting-login" {
+            } else if !restore && session.stage == "waiting-login" {
                 login_visibility(&mut session, false, true)
             } else {
                 None
@@ -540,24 +618,42 @@ async fn open_with_policy(
         if let Some(epoch) = poll_epoch {
             start_poll(app.clone(), epoch);
         }
+        #[cfg(target_os = "android")]
+        if restore {
+            crate::window_present::return_to_player(&window);
+        }
         emit_update(&app, &shared, true);
         return Ok(status(&shared));
     }
+    // A remembered account lets the quiet relaunch go straight to the desktop
+    // music page: the WebView cookie jar already holds the session (the same
+    // restore desktop platforms use), so the mobile site is not needed.
+    let desktop_restore = restore
+        && stored_session(&app)
+            .and_then(|session| session.account_id)
+            .is_some();
     let window_epoch = {
         let mut session = shared.vk_web.lock().unwrap();
         begin_run(&mut session);
         session.force_full = refresh;
         session.window_epoch = session.window_epoch.wrapping_add(1);
         session.window_policy = policy;
-        session.login_window_visible = login_window_starts_visible(cfg!(target_os = "android"), policy);
+        session.login_window_visible =
+            login_window_starts_visible(cfg!(target_os = "android"), policy) && !restore;
         session.visibility_revision = session.visibility_revision.wrapping_add(1);
         session.desktop_audio_requested = false;
+        session.desktop_surface = policy == WindowPolicy::Manual || desktop_restore;
+        session.quiet_restore = restore;
+        session.desktop_wait_polls = 0;
         session.window_epoch
     };
     // Android phones get VK's mobile login form first: the desktop sign-in
     // document does not fit a phone WebView. The same window then switches to
     // the desktop audio page once the page reports a signed-in account.
-    let start_url = if cfg!(target_os = "android") && policy == WindowPolicy::LoginOnly {
+    let start_url = if cfg!(target_os = "android")
+        && policy == WindowPolicy::LoginOnly
+        && !desktop_restore
+    {
         "https://m.vk.com/login"
     } else {
         "https://vk.com/audio"
@@ -594,7 +690,7 @@ async fn open_with_policy(
         // The login window keeps the WebView's own mobile user agent so VK
         // serves the phone login form. A manual "open VK Music" window asks
         // for the desktop page the user manages the collection on.
-        if policy == WindowPolicy::Manual {
+        if policy == WindowPolicy::Manual || desktop_restore {
             builder.user_agent(crate::DESKTOP_WEB_USER_AGENT)
         } else {
             builder
@@ -627,6 +723,14 @@ async fn open_with_policy(
         return Err(error.to_string());
     }
     start_poll(app.clone(), window_epoch);
+    #[cfg(target_os = "android")]
+    if restore {
+        // Restoring must not cover the player: the VK Activity keeps loading
+        // behind Pulse and comes to front only if VK asks for credentials.
+        if let Some(window) = app.get_webview_window(LABEL) {
+            crate::window_present::return_to_player(&window);
+        }
+    }
     emit_update(&app, &shared, true);
     Ok(status(&shared))
 }
@@ -643,41 +747,117 @@ fn page_loaded(
     match event {
         PageLoadEvent::Started => navigation_started(app, window_epoch, !allowed_origin(url)),
         PageLoadEvent::Finished => {
-            let shared = app.state::<AppState>();
             #[cfg(target_os = "android")]
-            if mobile_vk_login_page(url) {
-                android_promote_vk_session(app.clone(), window.clone(), window_epoch);
+            {
+                let app = app.clone();
+                let window = window.clone();
+                let url = url.clone();
+                tauri::async_runtime::spawn(async move {
+                    android_page_finished(app, window, window_epoch, &url).await;
+                });
             }
-            let (run, visibility) = {
-                let mut session = shared.vk_web.lock().unwrap();
-                if !session.active || session.window_epoch != window_epoch {
-                    return;
-                }
-                let visibility = if !allowed_origin(url) {
-                    session.stage = "waiting-login".into();
-                    session.message = "Завершите вход в официальном окне VK. Музыка загрузится автоматически.".into();
-                    login_visibility(&mut session, false, true)
-                } else { None };
-                (Some(session.run_id.clone()), visibility)
-            };
-            if let Some(visibility) = visibility { apply_visibility(app, visibility); }
-            if let Some(run) = run {
-                let _ = inject(&window, &run);
-            }
-            emit_update(app, &shared, false);
+            #[cfg(not(target_os = "android"))]
+            finish_page_load(app, &window, window_epoch, url);
         }
     }
+}
+
+/// Desktop and macOS: a finished page load either is the VK music page the
+/// collector runs in or a sign-in page that has to come forward.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn finish_page_load(app: &AppHandle, window: &WebviewWindow, window_epoch: u64, url: &url::Url) {
+    let shared = app.state::<AppState>();
+    let (run, visibility) = {
+        let mut session = shared.vk_web.lock().unwrap();
+        if !session.active || session.window_epoch != window_epoch {
+            return;
+        }
+        let visibility = if !allowed_origin(url) {
+            session.stage = "waiting-login".into();
+            session.message = "Завершите вход в официальном окне VK. Музыка загрузится автоматически.".into();
+            login_visibility(&mut session, false, true)
+        } else { None };
+        (Some(session.run_id.clone()), visibility)
+    };
+    if let Some(visibility) = visibility { apply_visibility(app, visibility); }
+    if let Some(run) = run {
+        let _ = inject(window, &run);
+    }
+    emit_update(app, &shared, false);
+}
+
+/// Android: a page finished loading. The sign-in evidence is read first.
+/// A signed-in mobile page hands the same window over to the desktop audio
+/// page. A real sign-in screen on a desktop page returns the window to VK's
+/// mobile form and brings it in front. The desktop music page (an allowed
+/// origin) gets the collector injected.
+#[cfg(target_os = "android")]
+async fn android_page_finished(app: AppHandle, window: WebviewWindow, window_epoch: u64, url: &url::Url) {
+    let mut authenticated = false;
+    if mobile_vk_login_page(url) {
+        if let Ok(value) = evaluate(&window, ANDROID_AUTH_PROBE.to_string()).await {
+            authenticated = android_probe_promotes(&value);
+            if authenticated {
+                android_promote_session(&app, &window, window_epoch);
+            }
+        }
+    }
+    let shared = app.state::<AppState>();
+    let (run, visibility, reload_mobile) = {
+        let mut session = shared.vk_web.lock().unwrap();
+        if !session.active || session.window_epoch != window_epoch {
+            return;
+        }
+        let mut reload_mobile = false;
+        let visibility = if allowed_origin(url) || authenticated {
+            None
+        } else {
+            session.stage = "waiting-login".into();
+            session.message = "Завершите вход в официальном окне VK. Музыка загрузится автоматически.".into();
+            if login_screen_url(url) {
+                // The desktop page asked for credentials: a phone gets VK's
+                // mobile sign-in form in the same window, with the same
+                // cookies, instead of the cramped desktop layout.
+                if session.desktop_surface && !mobile_site_page(url) {
+                    session.desktop_surface = false;
+                    session.desktop_audio_requested = false;
+                    reload_mobile = true;
+                }
+                session.quiet_restore = false;
+                session.desktop_wait_polls = 0;
+                login_visibility(&mut session, false, true)
+            } else {
+                None
+            }
+        };
+        (Some(session.run_id.clone()), visibility, reload_mobile)
+    };
+    if let Some(visibility) = visibility { apply_visibility(&app, visibility); }
+    if reload_mobile { crate::window_present::open_mobile_login(&window); }
+    if let Some(run) = run {
+        let _ = inject(&window, &run);
+    }
+    emit_update(&app, &shared, false);
 }
 
 pub async fn restore_status(app: AppHandle) -> Result<VkStatus, String> {
     #[cfg(target_os = "android")]
     {
-        // Android has no hidden web window: a window is a full Activity in
-        // front of the player, so restoring the session would cover the
-        // library on every launch. The system WebView keeps the VK cookies,
-        // so the next explicit Connect picks the account up without asking
-        // for credentials again.
-        let mut value = status(&app.state::<AppState>());
+        // Swiping the app from recents ends the process, its VK Activity and
+        // the in-memory session. The WebView cookies and the remembered
+        // account stay on disk, so a relaunch reopens the VK page quietly
+        // behind the player: the library comes back without a second
+        // sign-in, and the page only comes to front if VK asks for
+        // credentials. Android cannot hide an Activity, so the screen is
+        // handed back to Pulse right after the page is created.
+        let shared = app.state::<AppState>();
+        let active = shared.vk_web.lock().unwrap().active;
+        if !active && should_restore(&app) {
+            if let Ok(value) = restore_session(app.clone()).await {
+                return Ok(value);
+            }
+        }
+        let mut value = status(&shared);
         if value.state == "disconnected" && should_restore(&app) {
             value.message =
                 "Нажмите «Подключить» — сохранённая сессия VK откроется без повторного входа."
@@ -822,6 +1002,12 @@ fn start_poll(app: AppHandle, window_epoch: u64) {
                 break;
             };
             if !window.url().ok().is_some_and(|url| allowed_origin(&url)) {
+                // Android signs in on VK's mobile site. Watch that page for
+                // a finished sign-in and hand the window to the desktop music
+                // page the moment the account is confirmed, even when VK's
+                // single-page redirect never emits a full page load.
+                #[cfg(target_os = "android")]
+                android_watch_login_page(&app, &window, window_epoch).await;
                 continue;
             }
             let run_json = serde_json::to_string(&run).unwrap();
@@ -871,6 +1057,22 @@ fn start_poll(app: AppHandle, window_epoch: u64) {
             }
         }
     });
+}
+
+/// One cheap look at the mobile sign-in page: is an account signed in now?
+#[cfg(target_os = "android")]
+async fn android_watch_login_page(app: &AppHandle, window: &WebviewWindow, window_epoch: u64) {
+    let waiting = {
+        let shared = app.state::<AppState>();
+        let session = shared.vk_web.lock().unwrap();
+        session.active && session.window_epoch == window_epoch && !session.desktop_audio_requested
+    };
+    if !waiting {
+        return;
+    }
+    if let Ok(value) = evaluate(window, ANDROID_AUTH_PROBE.to_string()).await {
+        android_promote_after_probe(app, window, window_epoch, &value);
+    }
 }
 
 /// While the renderer asks for live audio, sample the Web Audio analyser at
@@ -1230,18 +1432,59 @@ fn accept_poll(
         return Err("VK не подтвердил аккаунт. Откройте окно входа.".into());
     }
     let complete = stage == "complete" && snapshot.get("complete") == Some(&Value::Bool(true));
+    let mut reload_mobile = false;
     let visibility = {
         let mut session = shared.vk_web.lock().unwrap();
         if !matching_run(&session, epoch, generation, run) {
             return Ok(());
         }
+        if new_user.is_some() {
+            session.quiet_restore = false;
+            session.desktop_wait_polls = 0;
+        }
+        let waiting = stage == "waiting-login" && new_user.is_none();
+        if new_user.is_none() {
+            session.desktop_wait_polls = if waiting {
+                session.desktop_wait_polls.saturating_add(1)
+            } else {
+                0
+            };
+        }
+        // Android: the collector answered "waiting-login" on a page that was
+        // requested with the desktop user agent. A page that is merely still
+        // booting reports its account within the next polls; a form that
+        // keeps saying "no account" is VK's desktop sign-in page, which does
+        // not fit a phone. Only then is the window handed to the mobile form.
+        if waiting
+            && session.desktop_surface
+            && session.desktop_wait_polls >= ANDROID_DESKTOP_SIGN_IN_POLLS
+        {
+            session.desktop_surface = false;
+            session.desktop_audio_requested = false;
+            session.quiet_restore = false;
+            reload_mobile = true;
+        }
         // Authentication is independent of import success. Once VK confirms
         // the account, close login UI even if a playlist fails or loads slowly.
-        login_visibility(&mut session, new_user.is_some(), stage == "waiting-login")
+        // A quiet restore never pulls the window in front while the page is
+        // still booting: only a confirmed sign-in screen does that.
+        if waiting && session.quiet_restore {
+            None
+        } else {
+            login_visibility(&mut session, new_user.is_some(), stage == "waiting-login")
+        }
     };
     if let Some(visibility) = visibility {
         apply_visibility(app, visibility);
     }
+    #[cfg(target_os = "android")]
+    if reload_mobile {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            crate::window_present::open_mobile_login(&window);
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = reload_mobile;
     let _storage = shared.storage_lock.lock().unwrap();
     let mut session = shared.vk_web.lock().unwrap();
     if !matching_run(&session, epoch, generation, run) {
@@ -1272,10 +1515,11 @@ fn accept_poll(
     }
     if new_user.is_some() { session.user = user; }
     else { session.user = None; session.committed = false; }
-    // A warm catalog is immediately usable once the same live account is
-    // confirmed. Importing changed playlists does not gate authentication or
-    // erase the last successful on-disk library.
-    if new_user.is_some() && previous_user == new_user && has_remote_cache {
+    // VK confirmed the account, so authentication is complete right away even
+    // while the library snapshot is still being read. A long first import
+    // must not look like a stuck sign-in; the tracks arrive with the complete
+    // snapshot, and a warm catalog of the same account stays usable meanwhile.
+    if new_user.is_some() {
         session.committed = true;
     }
     let data = if complete {
@@ -1667,6 +1911,77 @@ mod tests {
         ] {
             assert!(!mobile_vk_login_page(&url.parse().unwrap()), "{url}");
         }
+    }
+    #[test]
+    fn android_login_promotes_only_with_real_session_evidence() {
+        // Authenticated page context on any page of the mobile flow.
+        assert!(should_promote_android_login(42, 0, false, "m.vk.com", "/login"));
+        assert!(should_promote_android_login(0, 3, false, "id.vk.com", "/auth"));
+        // A session cookie on a signed-in mobile page: VK may finish the
+        // sign-in without a page load that reports window.vk.id.
+        assert!(should_promote_android_login(0, 0, true, "m.vk.com", "/feed"));
+        assert!(should_promote_android_login(0, 0, true, "m.vk.ru", "/audio"));
+        assert!(should_promote_android_login(0, 0, true, "m.vk.com", "/"));
+        // The login form itself never promotes, even with a stale cookie.
+        assert!(!should_promote_android_login(0, 0, true, "m.vk.com", "/login"));
+        assert!(!should_promote_android_login(0, 0, true, "m.vk.com", "/login/"));
+        assert!(!should_promote_android_login(0, 0, true, "login.vk.com", "/"));
+        assert!(!should_promote_android_login(0, 0, true, "id.vk.com", "/auth"));
+        // No cookie and no account context: a guest mobile page stays.
+        assert!(!should_promote_android_login(0, 0, false, "m.vk.com", "/feed"));
+        assert!(!should_promote_android_login(0, 0, true, "vk.com.evil.test", "/feed"));
+    }
+    #[test]
+    fn android_probe_reads_js_numbers_and_cookie_flag() {
+        assert!(android_probe_promotes(&json!({"id":0,"acl":0,"cookie":true,"host":"m.vk.com","path":"/feed"})));
+        assert!(!android_probe_promotes(&json!({"id":0,"acl":0,"cookie":false,"host":"m.vk.com","path":"/login"})));
+        assert!(android_probe_promotes(&json!({"id":123.0,"acl":0,"cookie":null,"host":"m.vk.com","path":"/login"})));
+        assert!(!android_probe_promotes(&json!({})));
+    }
+    #[test]
+    fn mobile_site_detection_only_matches_phone_hosts() {
+        for url in ["https://m.vk.com/login", "https://m.vk.ru/feed"] {
+            assert!(mobile_site_page(&url.parse().unwrap()), "{url}");
+        }
+        for url in ["https://vk.com/audio", "http://m.vk.com/login", "https://login.vk.com/"] {
+            assert!(!mobile_site_page(&url.parse().unwrap()), "{url}");
+        }
+    }
+    #[test]
+    fn sign_in_screens_are_told_apart_from_signed_in_mobile_pages() {
+        for url in [
+            "https://m.vk.com/login",
+            "https://m.vk.com/login?role=fast",
+            "https://m.vk.ru/login/",
+            "https://login.vk.com/?act=login",
+            "https://id.vk.com/auth?app_id=1",
+        ] {
+            assert!(login_screen_url(&url.parse().unwrap()), "{url}");
+        }
+        for url in [
+            "https://m.vk.com/feed",
+            "https://m.vk.com/audio",
+            "https://vk.com/audio",
+            "https://vk.com/login",
+            "https://example.test/login",
+        ] {
+            assert!(!login_screen_url(&url.parse().unwrap()), "{url}");
+        }
+    }
+    #[test]
+    fn confirmed_account_is_connected_while_the_library_still_syncs() {
+        // accept_poll commits as soon as VK confirms the account; the first
+        // full import may take minutes and must already read as connected.
+        let session = WebSession {
+            active: true,
+            committed: true,
+            stage: "syncing".into(),
+            user: Some(json!({"id": 1})),
+            ..Default::default()
+        };
+        assert_eq!(web_status(&session).state, "connected");
+        let unconfirmed = WebSession { committed: false, ..session };
+        assert_eq!(web_status(&unconfirmed).state, "connecting");
     }
     #[test]
     fn snapshot_rejects_forged_urls_duplicates_and_missing_playlist_tracks() {

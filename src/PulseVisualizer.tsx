@@ -56,9 +56,13 @@ const RING_AMPLITUDE = 30
 const RIBBON_CENTER = 22
 const RIBBON_AMPLITUDE = 20
 
+/** Android phones run inside the system WebView: the same shapes are drawn
+ * with fewer channels and a capped paint rate there. */
+const isAndroidShell = () => typeof document !== 'undefined' && document.documentElement.dataset.platform === 'android'
+
 /**
  * Real-time geometry for every Pulse visualizer. React renders a fixed number
- * of channels once; a 60 fps loop paints measured 30 Hz analyser frames with
+ * of channels once; a frame loop paints measured 30 Hz analyser frames with
  * separate attack/release envelopes. Beat pulses come from shared spectral
  * onset detection and motion settles completely when audio stops.
  */
@@ -66,54 +70,93 @@ export function PulseVisualizer({ getSpectrum, active, variant = 'bars', count =
   const root = useRef<HTMLSpanElement>(null)
   const gradientId = 'pulse-ring-glow-' + useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const shape = variant === 'rings' || variant === 'widget' || variant === 'ribbon' ? variant : 'bars'
-  const channels = shape === 'rings' ? 64 : shape === 'widget' ? 17 : shape === 'ribbon' ? 48 : count
+  const android = isAndroidShell()
+  // Phones draw the same geometry with fewer channels: the mirrored ring keeps
+  // its glass contour and the ribbon keeps its silhouette while the WebView
+  // repaints a quarter less SVG every frame.
+  const channels = shape === 'rings' ? (android ? 48 : 64) : shape === 'widget' ? 17 : shape === 'ribbon' ? (android ? 36 : 48) : count
   useEffect(() => {
     const element = root.current
     if (!element) return
-    let frame = 0, lastFrame = 0, lastSample = 0, phase = 0, live = false, totalBeats = 0
-    let beat = 0, level = 0, low = 0, mid = 0, high = 0
-    let shockA = 0, shockB = 0, shockFlip = false
+    const phone = isAndroidShell()
+    // Time-based envelopes keep the exact beat timing; the phone budget only
+    // decides how often the GPU paints (every other 60 Hz frame for the big
+    // SVG shapes, a little more often for the tiny equalizer bars).
+    const budget = phone ? (shape === 'bars' || shape === 'widget' ? 24 : 32) : 0
+    const GRACE = 520
+    let frame = 0, lastFrame = 0, lastDraw = 0, lastSample = 0, lastLiveAt = -Infinity, phase = 0, totalBeats = 0
+    let live = false, beat = 0, level = 0, low = 0, mid = 0, high = 0, shockA = 0, shockB = 0, shockFlip = false
+    let paint = true
     const samples = new Float32Array(channels), targets = new Float32Array(channels), peaks = new Float32Array(channels)
+    const bands = new Float32Array(channels)
     const tracker = new PulseBeatTracker(channels)
-    const painting = new Map<string, HTMLElement | SVGElement>()
+    const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const reduced = () => reduceQuery.matches || document.documentElement.classList.contains('reduced-motion')
+    // Node references are collected once: the hot loop never queries or
+    // allocates DOM lookups and writes only values that actually changed.
+    const spokes: Array<HTMLElement | SVGElement | null> = new Array(channels).fill(null)
+    element.querySelectorAll<HTMLElement | SVGElement>('[data-channel]').forEach(node => {
+      const index = Number((node as HTMLElement).dataset.channel)
+      if (Number.isInteger(index) && index >= 0 && index < channels) spokes[index] = node
+    })
+    const writtenValue = new Float32Array(channels).fill(-1), writtenPeak = new Float32Array(channels).fill(-1)
     const trace = element.querySelector<SVGPathElement>('.spectrum-trace')
     const front = element.querySelector<SVGPathElement>('.spectrum-front')
     const ridge = element.querySelector<SVGPathElement>('.spectrum-ridge')
     const wash = element.querySelector<SVGPathElement>('.spectrum-wash')
     const halo = element.querySelector<SVGPathElement>('.spectrum-halo')
-    element.querySelectorAll<HTMLElement>('[data-channel]').forEach(node => { const key = node.dataset.channel; if (key) painting.set(key, node) })
-    const setVar = (name: string, value: number) => element.style.setProperty(name, value.toFixed(3))
+    const attributes: Record<string, string> = {}
+    const writeAttribute = (name: string, value: string) => {
+      if (attributes[name] === value) return
+      attributes[name] = value
+      element.dataset[name] = value
+    }
+    const variables: Record<string, string> = {}
+    const setVar = (name: string, value: number) => {
+      const text = value.toFixed(3)
+      if (variables[name] === text) return
+      variables[name] = text
+      element.style.setProperty(name, text)
+    }
 
     const sample = (now: number) => {
       let raw: number[] | null = null
       try { raw = getSpectrum?.() || null } catch { raw = null }
-      const bands = normalizeSpectrum(raw, channels)
-      const nextLive = bands.some(value => value > .004)
-      element.dataset.live = nextLive ? 'true' : 'false'
-      if (nextLive) {
+      normalizeSpectrum(raw, channels, bands)
+      let audible = false
+      for (let index = 0; index < channels; index++) if (bands[index] > .004) { audible = true; break }
+      if (audible) {
+        lastLiveAt = now
         targets.set(bands)
         const moment = tracker.sample(now, bands, true)
         live = true
+        paint = true
         level = moment.level; low = moment.low; mid = moment.mid; high = moment.high
         if (moment.pulse > 0) {
           beat = Math.max(beat, moment.pulse)
           totalBeats += 1
           if (shockFlip) shockA = 1; else shockB = 1
           shockFlip = !shockFlip
-          element.dataset.beats = String(totalBeats)
+          writeAttribute('beats', String(totalBeats))
         }
-        element.dataset.tempo = String(moment.bpm)
-        element.dataset.locked = moment.locked ? 'true' : 'false'
+        writeAttribute('tempo', String(moment.bpm))
+        writeAttribute('locked', moment.locked ? 'true' : 'false')
       } else {
+        // A quiet bar or one dropped analyser frame must not snap the rings to
+        // zero and back: targets fall to rest, envelopes glide down and the
+        // live state is released only after the grace window.
         targets.fill(0)
-        tracker.sample(now, bands, false)
-        live = false; level = 0; low = 0; mid = 0; high = 0
-        element.dataset.locked = 'false'
+        if (live && now - lastLiveAt > GRACE) {
+          tracker.sample(now, bands, false)
+          live = false; level = 0; low = 0; mid = 0; high = 0
+          writeAttribute('locked', 'false')
+        }
       }
+      writeAttribute('live', now - lastLiveAt < GRACE ? 'true' : 'false')
     }
 
     const draw = (dt: number, settle = false) => {
-      let lowSum = 0, midSum = 0, highSum = 0, energy = 0
+      let lowSum = 0, midSum = 0, highSum = 0, energy = 0, alive = false
       const lowEnd = Math.max(1, Math.round(channels * .3)), midEnd = Math.max(lowEnd + 1, Math.round(channels * .72))
       for (let index = 0; index < channels; index++) {
         // The ring is mirrored around the artwork: the bass blooms at the
@@ -130,14 +173,21 @@ export function PulseVisualizer({ getSpectrum, active, variant = 'bars', count =
         }
         peaks[index] = settle ? 0 : Math.max(samples[index], peaks[index] - dt * .68)
         const value = samples[index]
+        if (value > 0 || peaks[index] > 0) alive = true
         if (index < lowEnd) lowSum += value
         else if (index < midEnd) midSum += value
         else highSum += value
         energy += value * value
-        const node = painting.get(String(index))
+        const node = spokes[index]
         if (!node) continue
-        node.style.setProperty('--v', value.toFixed(3))
-        if (shape === 'rings') node.style.setProperty('--peak', peaks[index].toFixed(3))
+        if (Math.abs(value - writtenValue[index]) > .0005) {
+          writtenValue[index] = value
+          node.style.setProperty('--v', value.toFixed(3))
+        }
+        if (shape === 'rings' && Math.abs(peaks[index] - writtenPeak[index]) > .0005) {
+          writtenPeak[index] = peaks[index]
+          node.style.setProperty('--peak', peaks[index].toFixed(3))
+        }
       }
       beat = settle ? 0 : beat * Math.exp(-dt / .19)
       if (beat < .002) beat = 0
@@ -148,12 +198,12 @@ export function PulseVisualizer({ getSpectrum, active, variant = 'bars', count =
       const follow = (current: number, target: number, speed: number) => current + (target - current) * (1 - Math.exp(-dt / speed))
       level = follow(level, Math.max(nextLevel, live ? level * .25 : 0), .045)
       low = follow(low, nextLow, .05); mid = follow(mid, nextMid, .055); high = follow(high, nextHigh, .06)
-      setVar('--beat', beat); setVar('--kick', Math.min(1, low * .72 + beat * .46)); setVar('--level', level)
-      setVar('--low', low); setVar('--mid', mid); setVar('--high', high)
       shockA = settle ? 0 : Math.max(0, shockA - dt / .8)
       shockB = settle ? 0 : Math.max(0, shockB - dt / .8)
-      setVar('--shock-a', shockA); setVar('--shock-b', shockB)
-      element.dataset.beat = beat > .35 ? 'true' : 'false'
+      setVar('--beat', beat); setVar('--level', level)
+      if (shape === 'bars') setVar('--kick', Math.min(1, low * .72 + beat * .46))
+      if (shape === 'rings') { setVar('--low', low); setVar('--shock-a', shockA); setVar('--shock-b', shockB) }
+      writeAttribute('beat', beat > .35 ? 'true' : 'false')
 
       if (shape === 'ribbon') {
         const points = Array.from(samples, (value, index) => ({
@@ -170,28 +220,30 @@ export function PulseVisualizer({ getSpectrum, active, variant = 'bars', count =
         phase = (phase + (settle ? 0 : dt * (14 + low * 40))) % 360
         setVar('--phase', phase)
       }
+      paint = !settle && (live || beat > 0 || level > .0005 || alive || shockA > 0 || shockB > 0)
     }
 
     const settle = () => {
-      element.dataset.live = 'false'; element.dataset.beat = 'false'; element.dataset.locked = 'false'
+      writeAttribute('live', 'false'); writeAttribute('beat', 'false'); writeAttribute('locked', 'false')
       tracker.reset(); live = false; level = 0; low = 0; mid = 0; high = 0
       draw(.016, true)
     }
     const loop = (now: number) => {
-      if (!active || window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('reduced-motion')) {
-        settle(); frame = 0; return
+      if (!active || reduced()) { settle(); frame = 0; return }
+      if (!lastFrame) { lastFrame = now; lastDraw = now; lastSample = now - 30 }
+      // While sound is present the analyser is sampled every 30 ms; at rest
+      // one sample in 90 ms is enough to wake the picture back up.
+      if (now - lastSample >= (live ? 30 : 90)) { lastSample = now; sample(now) }
+      if (now - lastDraw >= budget) {
+        const dt = Math.min(.05, Math.max(.008, (now - lastFrame) / 1000 || .016))
+        lastFrame = now; lastDraw = now
+        if (paint) draw(dt)
       }
-      if (!lastFrame) lastFrame = now
-      const dt = Math.min(.05, Math.max(.008, (now - lastFrame) / 1000 || .016))
-      lastFrame = now
-      if (now - lastSample >= 30) { lastSample = now; sample(now) }
-      draw(dt)
       frame = requestAnimationFrame(loop)
     }
     settle()
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.classList.contains('reduced-motion')
-    if (active && !reduce) {
-      const started = performance.now(); lastSample = started; lastFrame = started
+    if (active && !reduced()) {
+      const started = performance.now(); lastSample = started; lastFrame = started; lastDraw = started
       sample(started); draw(.016)
       frame = requestAnimationFrame(loop)
     }

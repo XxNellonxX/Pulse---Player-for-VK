@@ -27,7 +27,7 @@
   }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  :root[data-palette] .topbar { background: rgba(10, NaN, -11, NaN); }
+  :root[data-palette] .topbar { background: rgba(var(--bg-rgb), 0.78); }
 }
 /* @legacy-fallback-end */
 

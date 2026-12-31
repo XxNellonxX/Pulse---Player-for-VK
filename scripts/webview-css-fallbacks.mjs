@@ -63,6 +63,7 @@ function parseOperand(raw) {
 }
 
 function hexToRgb(hex) {
+  if (!/^#[0-9a-f]{3,8}$/i.test(hex)) return null;
   let value = hex.slice(1);
   if (value.length === 3 || value.length === 4) value = [...value].map(c => c + c).join('');
   if (value.length === 6 || value.length === 8) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type TouchEvent } from 'react'
 import {
   Album, Check, ChevronDown, ChevronRight, Cloud, CloudOff, Download,
   FileAudio, FolderOpen, History, Keyboard, Library, ListMusic, LogIn, Menu, Mic2,
@@ -25,7 +25,8 @@ import { applyTheme } from './themes'
 import { musicSearchResults } from './musicSearch'
 import type { SearchScope } from './musicSearch'
 import { NavigationButtons, useNavigationHistory } from './NavigationHistory'
-import { isPulseAndroid } from './androidNative'
+import { applyAndroidLockscreen, isPulseAndroid } from './androidNative'
+import { desktopIndicatorsAvailable, useDesktopIndicators } from './useDesktopIndicators'
 import { MobilePulse, type MobileTab } from './MobilePulse'
 import { Notifications, useNotifications } from './Notifications'
 import { ArtistView } from './ArtistView'
@@ -77,6 +78,18 @@ const settingsItems: Array<{ id: SettingsTab; label: string; icon: typeof Settin
 function formatDuration(seconds: number) { if (!Number.isFinite(seconds) || seconds < 0) return '—:—'; const m = Math.floor(seconds / 60); return `${m}:${Math.floor(seconds % 60).toString().padStart(2, '0')}` }
 function safeTrack(value: Track): Track { return { ...value, title: value.title || 'Без названия', artist: value.artist || 'Неизвестный исполнитель', album: value.album || 'Без альбома', duration: Number(value.duration) || 0, available: value.available !== false } }
 function stripTrack(state: PersistedState, id: string): PersistedState { return { ...state, tracks: state.tracks.filter(track => track.id !== id), playlists: state.playlists.map(playlist => ({ ...playlist, trackIds: playlist.trackIds.filter(item => item !== id) })), queue: state.queue.filter(item => item !== id), history: state.history.filter(item => item !== id), currentTrackId: state.currentTrackId === id ? null : state.currentTrackId, position: state.currentTrackId === id ? 0 : state.position } }
+
+const UPDATES_REQUEST: ArtistMusicRequest = { action: 'updates' }
+const SNIPPETS_REQUEST: ArtistMusicRequest = { action: 'snippets' }
+const soundCloudSearchProxy = (query: string, cursor?: string) => window.desktop!.searchSoundCloudTracks!(query, cursor)
+
+/** Stable identity for callbacks handed to memoised views: the reference never
+ *  changes while the latest closure is always the one that runs. */
+function useStableCallback<T extends (...args: any[]) => any>(callback: T): T {
+  const latest = useRef(callback)
+  latest.current = callback
+  return useCallback(((...args: Parameters<T>) => latest.current(...args)) as T, [])
+}
 
 function App() {
   const closeState = useRef<PersistedState | null>(null)
@@ -153,11 +166,13 @@ function App() {
   const [importService, setImportService] = useState<'spotify' | 'yandex' | 'soundcloud'>('spotify')
   const [importAutoList, setImportAutoList] = useState(0)
   const [catalogRoute, setCatalogRoute] = useState<CatalogRoute>({ search: null, artist: null })
-  const [visibleCount, setVisibleCount] = useState(120)
+  const [visibleCount, setVisibleCount] = useState(() => isPulseAndroid() ? 60 : 120)
   const vkBusy = useRef(false)
   const vkGeneration = useRef(0)
   const lastBackgroundSync = useRef(0)
   const playback = usePlayback(state, setState)
+  useDesktopIndicators({ enabled: !isPulseAndroid() && desktopIndicatorsAvailable(), current: playback.current || null, playing: playback.playing, position: playback.position, duration: playback.duration, getSpectrum: playback.getSpectrum })
+  useEffect(() => { if (isPulseAndroid()) applyAndroidLockscreen(state.settings.lockscreenControls !== false) }, [state.settings.lockscreenControls])
   const [dial, setDial] = useState<PulseDial>(() => ({ ...DEFAULT_PULSE_DIAL }))
   const [dialReady, setDialReady] = useState(false)
   const dialEdited = useRef(false)
@@ -678,7 +693,7 @@ function App() {
     const imported = new Set((state.serviceImports || []).flatMap(collectionTrackIds))
     return state.tracks.filter(track => track.source === 'local' || track.remote?.inLibrary !== false || imported.has(track.id))
   }, [state.tracks, state.serviceImports])
-  const addedLibraryIds = new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary))
+  const addedLibraryIds = useMemo(() => new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary)), [addedAliases, trackById])
   const mobileSearchBusy = searchScope === 'all' ? vkSearching : searchScope === 'soundcloud' ? soundCloudSearching : searchScope === 'yandex' ? yandexSearching : false
   const mobileSearchError = searchScope === 'all' ? vkSearchError : searchScope === 'soundcloud' ? soundCloudSearchError : searchScope === 'yandex' ? yandexSearchError : ''
   const mobileSearchNote = searchScope === 'all' ? (vkStatus?.state === 'connected' ? 'VK и ваша библиотека' : 'Библиотека Pulse. Подключите VK для глобального поиска.') : searchScope === 'soundcloud' ? 'Результаты SoundCloud' : searchScope === 'yandex' ? 'Результаты Яндекс Музыки' : 'Совпадения из вашей библиотеки'
@@ -710,11 +725,33 @@ function App() {
     if (mobileTab !== 'home') { selectMobileTab('home'); return }
     setSelectedPlaylist(null)
   }
+  // Views below are memoised. Their callbacks keep a stable identity while the
+  // latest closure still runs, so playback ticks (position, buffer, level) do
+  // not re-render an open Settings, Mix or Artist page on every update.
+  const stableConnectVk = useStableCallback(connectVk)
+  const stableDisconnectVk = useStableCallback(disconnectVk)
+  const stableOpenVkMusic = useStableCallback(openVkMusic)
+  const stableSyncVk = useStableCallback(() => { void syncVk() })
+  const stableUpdateSettings = useStableCallback(updateSettings)
+  const stablePreviewEqualizer = useStableCallback((equalizer: Parameters<typeof playback.previewEqualizer>[0]) => { playback.previewEqualizer(equalizer) })
+  const stablePlayArtistTrack = useStableCallback(playArtistTrack)
+  const stableOpenArtist = useStableCallback((track: Track) => openArtist(track.artist, track.artistRefs?.[0]))
+  const stableNavigateArtist = useStableCallback(navigateArtist)
+  const stableAddToQueue = useStableCallback(addToQueue)
+  const stableAddTrack = useStableCallback((track: Track) => track.source === 'soundcloud' ? addSoundCloudTrack(track) : addVkTrack(track))
+  const stableShareTrack = useStableCallback((track: Track) => setShareTrack(track))
+  const stablePlayToggle = useStableCallback(() => playback.toggle())
+  const stablePlaySnippet = useStableCallback((track: Track, from: number, to: number) => { setState(previous => ({ ...previous, tracks: mergeTracks(previous.tracks, [track]) })); playback.playSnippet(track.id, from, to) })
+  const stableConnectSoundCloud = useStableCallback(async () => { const status = await window.desktop?.connectServiceImport?.({ service: 'soundcloud' }); if (!status?.soundcloud?.connected) throw new Error(status?.soundcloud?.message || 'Вход в SoundCloud не завершён.'); showToast('SoundCloud подключён. Подписки и новинки доступны в Pulse.', 'success') })
+  const stableCatalogSearch = useStableCallback((value: string) => { setPage('search'); setSelectedPlaylist(null); setSearchScope('all'); setQuery(value); setInfoTrack(null) })
+  // MixView only reads these fields. Keeping the same object while just the
+  // saved playback position changes stops its heavy render on every tick.
+  const mixState = useMemo(() => state, [state.tracks, state.history, state.playlists, state.queueSource, state.settings])
   const uploadView = <><MusicUploadView onConnect={connectVk} onFiles={() => void uploadFilesToVk()} onUrl={(url, destination, proxy) => void importFromUrl(url, destination, proxy)} connected={vkStatus?.state === 'connected'} busy={isUploading || isImporting || collectionImport.busy} progress={importProgress} report={uploadReport} /><ServicePlaylistImport busy={collectionImport.busy || isUploading || isImporting || isSyncing} initialService={importService} autoList={importAutoList} onImport={collectionImport.importCollection} onCancel={collectionImport.cancel} /><ImportedCollections key={`${vkStatus?.state}:${vkStatus?.user?.id}`} records={state.serviceImports || []} busy={collectionImport.busy} progress={collectionImport.progress} error={collectionImport.error} onCancel={collectionImport.cancel} onRetry={record => { void collectionImport.importCollection(record).catch(reason => showToast(reason instanceof Error ? reason.message : String(reason), 'error')) }} onSearch={entry => { setPage('search'); setSearchScope('all'); setQuery(`${entry.artists.join(', ')} ${entry.title}`) }} onChoose={(record, position, track) => setState(previous => ({ ...previous, tracks: mergeTracks(previous.tracks, [track]), serviceImports: (previous.serviceImports || []).map(r => r.id === record.id ? { ...r, entries: r.entries.map(e => e.position === position ? { ...e, trackId: track.id, resolution: 'matched', message: undefined } : e) } : r), playlists: previous.playlists.map(p => p.id === `import-${record.id}` ? { ...p, trackIds: record.entries.map(e => e.position === position ? track.id : e.trackId).filter((id): id is string => Boolean(id)) } : p) }))} canSync={vkCanEdit} onSync={saveImportedToVk} /></>
-  const artistView = <ArtistView key={vkStatus?.user?.id || 'disconnected'} request={page === 'updates' ? (artistRequest.action === 'updates' ? artistRequest : { action: 'updates' }) : page === 'snippets' ? { action: 'snippets' } : artistRequest} connected={vkStatus?.state === 'connected'} library={state.tracks} currentId={state.currentTrackId} playing={playback.playing} onNavigate={navigateArtist} onPlay={playArtistTrack} onAdd={track => track.source === 'soundcloud' ? addSoundCloudTrack(track) : addVkTrack(track)} addedTrackIds={new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary))} onSnippet={(track, from, to) => { setState(previous => ({ ...previous, tracks: mergeTracks(previous.tracks, [track]) })); playback.playSnippet(track.id, from, to) }} onConnect={() => void connectVk()} onConnectSoundCloud={async () => { const status = await window.desktop?.connectServiceImport?.({ service: 'soundcloud' }); if (!status?.soundcloud?.connected) throw new Error(status?.soundcloud?.message || 'Вход в SoundCloud не завершён.'); showToast('SoundCloud подключён. Подписки и новинки доступны в Pulse.', 'success') }} />
-  const catalogView = <CatalogView route={catalogRoute} onNavigate={setCatalogRoute} onSearchVk={value => { setPage('search'); setSelectedPlaylist(null); setSearchScope('all'); setQuery(value); setInfoTrack(null) }} />
-  const settingsView = <SettingsView previewEqualizer={equalizer => playback.previewEqualizer(equalizer)} settings={state.settings} tab={settingsTab} onTab={setSettingsTab} equalizerError={playback.equalizerError} update={updateSettings} vkStatus={vkStatus} onConnect={connectVk} onOpenVk={openVkMusic} onDisconnect={disconnectVk} busy={isConnecting || isSyncing} onSync={() => void syncVk()} />
-  const mixView = <MixView dial={dial} onDialChange={changeDial} onToggle={playback.toggle} addedTrackIds={new Set(Object.keys(addedAliases).filter(id => trackById.get(addedAliases[id])?.remote?.inLibrary))} addingTrackIds={addingTrackIds} state={state} accountId={vkStatus?.user?.id} connected={vkStatus?.state === 'connected'} playing={playback.playing} currentId={state.currentTrackId} onPlay={playArtistTrack} onArtist={track => openArtist(track.artist, track.artistRefs?.[0])} onAdd={track => track.source === 'soundcloud' ? addSoundCloudTrack(track) : addVkTrack(track)} moods={moodProfiles} scConnected={typeof window.desktop?.searchSoundCloudTracks === 'function'} scSearch={typeof window.desktop?.searchSoundCloudTracks === 'function' ? (query, cursor) => window.desktop!.searchSoundCloudTracks!(query, cursor) : undefined} onQueue={addToQueue} onInfo={setInfoTrack} onShare={track => setShareTrack(track)} onConnect={connectVk} />
+  const artistView = <MemoArtistView key={vkStatus?.user?.id || 'disconnected'} request={page === 'updates' ? (artistRequest.action === 'updates' ? artistRequest : UPDATES_REQUEST) : page === 'snippets' ? SNIPPETS_REQUEST : artistRequest} connected={vkStatus?.state === 'connected'} library={state.tracks} currentId={state.currentTrackId} playing={playback.playing} onNavigate={stableNavigateArtist} onPlay={stablePlayArtistTrack} onAdd={stableAddTrack} addedTrackIds={addedLibraryIds} onSnippet={stablePlaySnippet} onConnect={stableConnectVk} onConnectSoundCloud={stableConnectSoundCloud} />
+  const catalogView = <MemoCatalogView route={catalogRoute} onNavigate={setCatalogRoute} onSearchVk={stableCatalogSearch} />
+  const settingsView = <MemoSettingsView previewEqualizer={stablePreviewEqualizer} settings={state.settings} tab={settingsTab} onTab={setSettingsTab} equalizerError={playback.equalizerError} update={stableUpdateSettings} vkStatus={vkStatus} onConnect={stableConnectVk} onOpenVk={stableOpenVkMusic} onDisconnect={stableDisconnectVk} busy={isConnecting || isSyncing} onSync={stableSyncVk} />
+  const mixView = <MemoMixView dial={dial} onDialChange={changeDial} onToggle={stablePlayToggle} addedTrackIds={addedLibraryIds} addingTrackIds={addingTrackIds} state={mixState} accountId={vkStatus?.user?.id} connected={vkStatus?.state === 'connected'} playing={playback.playing} currentId={state.currentTrackId} onPlay={stablePlayArtistTrack} onArtist={stableOpenArtist} onAdd={stableAddTrack} moods={moodProfiles} scConnected={typeof window.desktop?.searchSoundCloudTracks === 'function'} scSearch={typeof window.desktop?.searchSoundCloudTracks === 'function' ? soundCloudSearchProxy : undefined} onQueue={stableAddToQueue} onInfo={setInfoTrack} onShare={stableShareTrack} onConnect={stableConnectVk} />
   const overlays = <>
     <QueuePanel open={queueOpen} tracks={queueTracks} currentIndex={currentInQueue} playing={playback.playing} currentId={state.currentTrackId} onClose={() => setQueueOpen(false)} onPlay={track => playback.playTrack(track.id)} onRemove={removeFromQueue} onMove={moveQueue} onClear={() => setState(prev => ({ ...prev, queue: [], currentTrackId: null }))} />
     {resolvedInfoTrack && <TrackInfo key={resolvedInfoTrack.id} track={resolvedInfoTrack} sourceLabel={playback.current?.id === resolvedInfoTrack.id ? playback.sourceLabel : undefined} onSourceChanged={() => { if (playback.current?.id === resolvedInfoTrack.id) playback.reloadSource() }} onClose={() => setInfoTrack(null)} onArtist={() => openArtist(resolvedInfoTrack.artist, resolvedInfoTrack.artistRefs?.[0])} languagePending={trackLanguages.progress.active && trackLanguages.progress.currentId === resolvedInfoTrack.id} languageError={trackLanguages.errorFor(resolvedInfoTrack.id)} onShare={() => setShareTrack(resolvedInfoTrack)} onAnalyzeLanguage={() => trackLanguages.retry(resolvedInfoTrack.id)} />}
@@ -749,9 +786,9 @@ function App() {
     onScope: (scope: SearchScope) => setSearchScope(scope),
     onOpenSearch: (scope: SearchScope) => { setSearchScope(scope); setSelectedPlaylist(null); setPage('search'); setMobileTab('search') },
     onLoadMoreSearch: () => { if (searchScope === 'soundcloud') void loadMoreSoundCloud(); else if (searchScope === 'yandex') void loadMoreYandex() },
-    onLoadMore: () => setVisibleCount(value => value + 120),
+    onLoadMore: () => setVisibleCount(value => value + (isPulseAndroid() ? 60 : 120)),
     onRetrySearch: () => setSearchRetry(value => value + 1),
-    onShowMore: () => setVisibleCount(value => value + 120),
+    onShowMore: () => setVisibleCount(value => value + (isPulseAndroid() ? 60 : 120)),
     onNewPlaylist: newPlaylist,
     onEditPlaylist: renameSelectedPlaylist,
     onDeletePlaylist: () => { void deleteSelectedPlaylist() },
@@ -760,7 +797,18 @@ function App() {
     onDisconnect: () => void disconnectVk(),
     onOpenActions: (track: Track) => setMobileActionTrack(track),
     onCloseActions: () => setMobileActionTrack(null),
+    onRename: (name: string) => updateSettings({ displayName: name }),
   }
+  // A stable facade over the latest mobileActions closure. Memoised track rows
+  // and overlays receive these identities and skip work when nothing changed.
+  const mobileActionsRef = useRef(mobileActions)
+  mobileActionsRef.current = mobileActions
+  const stableMobileActions = useMemo(() => {
+    const source = mobileActionsRef.current as unknown as Record<string, (...args: unknown[]) => unknown>
+    const stable: Record<string, (...args: unknown[]) => unknown> = {}
+    for (const key of Object.keys(source)) stable[key] = (...args: unknown[]) => (mobileActionsRef.current as unknown as Record<string, (...input: unknown[]) => unknown>)[key](...args)
+    return stable as unknown as typeof mobileActions
+  }, [])
   const mobileShell = <div className="mp-android-root">
     <MobilePulse
       tab={mobileTab}
@@ -798,7 +846,7 @@ function App() {
       settingsContent={settingsView}
       uploadContent={uploadView}
       actionTrack={mobileActionTrack}
-      actions={mobileActions}
+      actions={stableMobileActions}
     />
     {overlays}
     {sceneLayers}
@@ -855,19 +903,31 @@ function SearchLanding({ onFocus }: { onFocus: () => void }) { return <div class
 
 function SettingsView({ settings, tab, onTab, update, previewEqualizer, equalizerError, vkStatus, onConnect, onOpenVk, onDisconnect, busy, onSync }: { settings: AppSettings; equalizerError?: string; tab: SettingsTab; onTab: (tab: SettingsTab) => void; update: (patch: Partial<AppSettings>) => void; vkStatus: VkStatus | null; onConnect: () => void; onOpenVk: () => void; onDisconnect: () => void; previewEqualizer: (value: AppSettings['equalizer']) => void; busy: boolean; onSync: () => void }) {
   const navRef = useRef<HTMLElement>(null)
+  const settingsContentRef = useRef<HTMLDivElement>(null)
+  const [settingsPill, setSettingsPill] = useState<{ x: number; w: number; ready: boolean }>({ x: 0, w: 0, ready: false })
   useEffect(() => {
+    const measure = () => {
+      const nav = navRef.current
+      const active = nav?.querySelector<HTMLButtonElement>('button.active')
+      if (!nav || !active) return
+      const navRect = nav.getBoundingClientRect()
+      const activeRect = active.getBoundingClientRect()
+      setSettingsPill({ x: activeRect.left - navRect.left - nav.clientLeft + nav.scrollLeft, w: activeRect.width, ready: true })
+    }
     const alignActiveTab = () => {
       const nav = navRef.current
       const active = nav?.querySelector<HTMLButtonElement>('button.active')
       if (!nav || !active) return
+      measure()
       const max = Math.max(0, nav.scrollWidth - nav.clientWidth)
       const left = Math.max(0, Math.min(max, active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2))
       if (typeof nav.scrollTo === 'function') nav.scrollTo({ left, behavior: 'smooth' })
       else nav.scrollLeft = left
     }
     alignActiveTab()
-    const timer = window.setTimeout(alignActiveTab, 120)
-    return () => window.clearTimeout(timer)
+    const timer = window.setTimeout(alignActiveTab, 140)
+    window.addEventListener('resize', measure)
+    return () => { window.clearTimeout(timer); window.removeEventListener('resize', measure) }
   }, [tab])
   const tabIndex = Math.max(0, settingsItems.findIndex(item => item.id === tab))
   const [settingsDirection, setSettingsDirection] = useState<'is-next' | 'is-prev'>('is-next')
@@ -876,33 +936,78 @@ function SettingsView({ settings, tab, onTab, update, previewEqualizer, equalize
     setSettingsDirection(nextIndex >= tabIndex ? 'is-next' : 'is-prev')
     onTab(nextTab)
   }
-  const settingsSwipe = useRef<{ x: number; y: number; blocked: boolean } | null>(null)
+  const settingsSwipe = useRef<{ x: number; y: number; blocked: boolean; dragging: boolean } | null>(null)
+  const resetSettingsDrag = () => {
+    const el = settingsContentRef.current
+    if (!el) return
+    el.style.transform = ''
+    el.style.opacity = ''
+    el.style.animation = ''
+  }
   const onSettingsTouchStart = (event: TouchEvent<HTMLDivElement>) => {
     const touch = event.touches[0]
     if (!touch) return
     const target = event.target as HTMLElement | null
     const blocked = Boolean(target?.closest('input,textarea,select,button,a,[role="slider"],[contenteditable="true"],.settings-nav,.pulse-dial'))
-    settingsSwipe.current = { x: touch.clientX, y: touch.clientY, blocked }
+    settingsSwipe.current = { x: touch.clientX, y: touch.clientY, blocked, dragging: false }
+  }
+  const onSettingsTouchMove = (event: TouchEvent<HTMLDivElement>) => {
+    const start = settingsSwipe.current
+    const touch = event.touches[0]
+    if (!start || start.blocked || !touch) return
+    const dx = touch.clientX - start.x
+    const dy = touch.clientY - start.y
+    if (!start.dragging) {
+      if (Math.abs(dx) < 9 && Math.abs(dy) < 9) return
+      if (Math.abs(dx) < Math.abs(dy) * 1.35) { start.blocked = true; return }
+      start.dragging = true
+      if (settingsContentRef.current) settingsContentRef.current.style.animation = 'none'
+    }
+    const el = settingsContentRef.current
+    if (!el) return
+    const atEdge = (dx < 0 && tabIndex === settingsItems.length - 1) || (dx > 0 && tabIndex === 0)
+    const offset = Math.max(-92, Math.min(92, dx * 0.4)) * (atEdge ? 0.25 : 1)
+    el.style.transform = 'translate3d(' + offset.toFixed(1) + 'px,0,0)'
+    el.style.opacity = String(1 - Math.min(0.22, Math.abs(offset) / 460))
   }
   const onSettingsTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
     const start = settingsSwipe.current
     settingsSwipe.current = null
     const touch = event.changedTouches[0]
+    const dragged = Boolean(start?.dragging)
+    resetSettingsDrag()
     if (!start || start.blocked || !touch) return
     const dx = touch.clientX - start.x
     const dy = touch.clientY - start.y
-    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.6) return
+    const threshold = dragged ? 52 : 64
+    if (Math.abs(dx) < threshold || Math.abs(dx) < Math.abs(dy) * 1.6) return
     const next = tabIndex + (dx < 0 ? 1 : -1)
     if (next >= 0 && next < settingsItems.length) selectSettingsTab(settingsItems[next].id)
   }
-  return <div className="settings-layout"><div className="settings-intro"><p className="eyebrow">ПЕРСОНАЛИЗАЦИЯ</p><h1>Настройки</h1><p className="page-description">Всё нужное — под рукой. Остальное не мешает слушать.</p></div><div className="settings-body"><nav ref={navRef} className="settings-nav">{settingsItems.map(item => { const Icon = item.icon; return <button className={tab === item.id ? 'active' : ''} key={item.id} onClick={() => selectSettingsTab(item.id)}><Icon size={17} /><span>{item.label}</span><ChevronRight size={15} /></button> })}</nav><div key={tab} className={`settings-content settings-content-swap ${settingsDirection}`} onTouchStart={onSettingsTouchStart} onTouchEnd={onSettingsTouchEnd} onTouchCancel={() => { settingsSwipe.current = null }}>{tab === 'themes' && <ThemeSettings settings={settings} onChange={update} />}{tab === 'appearance' && <AppearanceSettings settings={settings} update={update} />}{tab === 'playback' && <PlaybackSettings settings={settings} update={update} />}{tab === 'sources' && <><SoundCloudSettings settings={settings} onChange={update} /><YandexMusicSource /></>}{tab === 'equalizer' && <EqualizerSettings initial={settings.equalizer} onPreview={previewEqualizer} error={equalizerError} onChange={equalizer => update({ equalizer })} />}{tab === 'library' && <LibrarySettings settings={settings} update={update} />}{tab === 'account' && <AccountSettings status={vkStatus} onConnect={onConnect} onOpenVk={onOpenVk} onDisconnect={onDisconnect} busy={busy} onSync={onSync} />}{tab === 'system' && <SystemSettings settings={settings} update={update} />}</div></div></div>
+  return <div className="settings-layout"><div className="settings-intro"><p className="eyebrow">ПЕРСОНАЛИЗАЦИЯ</p><h1>Настройки</h1><p className="page-description">Всё нужное — под рукой. Остальное не мешает слушать.</p></div><div className="settings-body"><nav ref={navRef} className="settings-nav" style={{ '--mp-pill-x': settingsPill.x + 'px', '--mp-pill-w': settingsPill.w + 'px' } as CSSProperties}><span className={`settings-nav-pill ${settingsPill.ready ? 'is-ready' : ''}`} aria-hidden="true" />{settingsItems.map(item => { const Icon = item.icon; return <button className={tab === item.id ? 'active' : ''} key={item.id} onClick={() => selectSettingsTab(item.id)}><Icon size={17} /><span>{item.label}</span><ChevronRight size={15} /></button> })}</nav><div key={tab} ref={settingsContentRef} className={`settings-content settings-content-swap ${settingsDirection}`} onTouchStart={onSettingsTouchStart} onTouchMove={onSettingsTouchMove} onTouchEnd={onSettingsTouchEnd} onTouchCancel={() => { settingsSwipe.current = null; resetSettingsDrag() }}>{tab === 'themes' && <ThemeSettings settings={settings} onChange={update} />}{tab === 'appearance' && <AppearanceSettings settings={settings} update={update} />}{tab === 'playback' && <PlaybackSettings settings={settings} update={update} />}{tab === 'sources' && <><SoundCloudSettings settings={settings} onChange={update} /><YandexMusicSource /></>}{tab === 'equalizer' && <EqualizerSettings initial={settings.equalizer} onPreview={previewEqualizer} error={equalizerError} onChange={equalizer => update({ equalizer })} />}{tab === 'library' && <LibrarySettings settings={settings} update={update} />}{tab === 'account' && <><AccountSettings status={vkStatus} onConnect={onConnect} onOpenVk={onOpenVk} onDisconnect={onDisconnect} busy={busy} onSync={onSync} /><ProfileNameCard settings={settings} update={update} /></>}{tab === 'system' && <SystemSettings settings={settings} update={update} />}</div></div></div>
 }
 function AppearanceSettings({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) { const styles: Array<{ id: AppSettings['style']; label: string; detail: string }> = [{ id: 'minimal', label: 'Лаконичный', detail: 'Чистый и спокойный' }, { id: 'compact', label: 'Компактный', detail: 'Больше музыки на экране' }, { id: 'soft', label: 'Мягкий', detail: 'Плавные формы и фон' }]; return <SettingsSection title="Оформление" description="Создайте пространство, в котором приятно слушать музыку."><SettingCard title="Стиль интерфейса" description="Стиль меняет компоновку и плотность, сохраняя знакомые действия."><div className="style-grid">{styles.map(item => <button key={item.id} className={`style-option style-${item.id} ${settings.style === item.id ? 'selected' : ''}`} onClick={() => update({ style: item.id })}><span className="style-preview"><i /><i /><i /></span><strong>{item.label}</strong><small>{item.detail}</small>{settings.style === item.id && <Check size={14} />}</button>)}</div></SettingCard></SettingsSection> }
-function PlaybackSettings({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) { return <SettingsSection title="Воспроизведение" description="Настройте поведение очереди и фонового проигрывания."><SettingToggle title="Автопереход после ошибки" description="Если источники не запускают трек, переходить к следующему в текущей очереди. Недоступные записи не повторяются по кругу." checked={settings.autoSkip} onChange={autoSkip => update({ autoSkip })} /><SettingToggle title="Возобновлять воспроизведение" description="Продолжать последний трек после запуска приложения." checked={settings.autoplay} onChange={autoplay => update({ autoplay })} /></SettingsSection> }
+function PlaybackSettings({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) { return <SettingsSection title="Воспроизведение" description="Настройте поведение очереди и фонового проигрывания."><SettingToggle title="Автопереход после ошибки" description="Если источники не запускают трек, переходить к следующему в текущей очереди. Недоступные записи не повторяются по кругу." checked={settings.autoSkip} onChange={autoSkip => update({ autoSkip })} /><SettingToggle title="Возобновлять воспроизведение" description="Продолжать последний трек после запуска приложения." checked={settings.autoplay} onChange={autoplay => update({ autoplay })} />{isPulseAndroid() && <SettingToggle title="Управление на экране блокировки" description="Показывать текущий трек и кнопки на экране блокировки. Фоновое воспроизведение остаётся включённым." checked={settings.lockscreenControls !== false} onChange={lockscreenControls => update({ lockscreenControls })} />}</SettingsSection> }
 function LibrarySettings({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
   const [previewScale, setPreviewScale] = useState<number | null>(null)
   const shownScale = previewScale ?? settings.textScale
   return <SettingsSection title="Библиотека и загрузки" description="Управляйте отображением локальных файлов и импортом."><SettingToggle title="Компактные строки" description="Показывать больше треков в списке." checked={settings.density === 'compact'} onChange={compact => update({ density: compact ? 'compact' : 'comfortable' })} /><SettingCard title="Размер текста" description={`${Math.round(shownScale * 100)}% — применяется ко всему интерфейсу.`}><RangeSlider className="range-wide" value={settings.textScale} min={0.9} max={1.15} step={0.05} label="Размер текста" formatText={value => `${Math.round(value * 100)} процентов`} onInput={setPreviewScale} onCommit={value => { setPreviewScale(null); update({ textScale: value }) }} onCancel={() => setPreviewScale(null)} /></SettingCard></SettingsSection>
+}
+function ProfileNameCard({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
+  const stored = settings.displayName || ''
+  const [value, setValue] = useState(stored)
+  useEffect(() => { setValue(stored) }, [stored])
+  const cleaned = value.replace(/\s+/g, ' ').trim().slice(0, 48)
+  const save = () => update({ displayName: cleaned })
+  return <SettingsSection title="Профиль" description="Имя для приветствия и профиля. Хранится только на этом устройстве.">
+    <SettingCard title="Как вас называть" description="Показывается в приветствии и в профиле вместо имени из VK.">
+      <div className="profile-name-field">
+        <input value={value} maxLength={48} onChange={event => setValue(event.target.value)} placeholder="Например, Алекс" onKeyDown={event => { if (event.key === 'Enter') save() }} aria-label="Как вас называть" />
+        <button className="secondary-button" onClick={save} disabled={cleaned === stored}>Сохранить</button>
+        {stored ? <button className="secondary-button" onClick={() => { setValue(''); update({ displayName: '' }) }}>Сбросить</button> : null}
+      </div>
+    </SettingCard>
+  </SettingsSection>
 }
 function AccountSettings({ status, onConnect, onOpenVk, onDisconnect, busy, onSync }: { status: VkStatus | null; onConnect: () => void; onOpenVk: () => void; onDisconnect: () => void; busy: boolean; onSync: () => void }) {
   const connected = status?.state === 'connected'
@@ -919,6 +1024,11 @@ function SystemSettings({ settings, update }: { settings: AppSettings; update: (
 function SettingsSection({ title, description, children }: { title: string; description: string; children: React.ReactNode }) { return <div className="settings-section"><div className="settings-section-heading"><h2>{title}</h2><p>{description}</p></div>{children}</div> }
 function SettingCard({ title, description, children }: { title: string; description: string; children: React.ReactNode }) { return <div className="setting-card"><div className="setting-card-copy"><strong>{title}</strong><p>{description}</p></div>{children}</div> }
 function SettingToggle({ title, description, checked, onChange }: { title: string; description: string; checked: boolean; onChange: (value: boolean) => void }) { return <div className="setting-toggle"><div><strong>{title}</strong><p>{description}</p></div><button className={`toggle ${checked ? 'on' : ''}`} role="switch" aria-label={title} aria-checked={checked} onClick={() => onChange(!checked)}><span /></button></div> }
+
+const MemoSettingsView = memo(SettingsView)
+const MemoMixView = memo(MixView)
+const MemoArtistView = memo(ArtistView)
+const MemoCatalogView = memo(CatalogView)
 
 export default App
 

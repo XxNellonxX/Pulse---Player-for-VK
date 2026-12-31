@@ -148,6 +148,18 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun setLockscreenControls(enabled: Boolean) {
+      runOnUiThread {
+        try {
+          getSharedPreferences("pulse_settings", MODE_PRIVATE).edit().putBoolean("lockscreen_controls", enabled).apply()
+          PulsePlaybackService.setLockscreenControls(enabled)
+        } catch (_: Exception) {
+          // A failed preference write must not interrupt the player.
+        }
+      }
+    }
+
+    @JavascriptInterface
     fun shareText(text: String, title: String) {
       runOnUiThread {
         val intent = Intent(Intent.ACTION_SEND).apply {

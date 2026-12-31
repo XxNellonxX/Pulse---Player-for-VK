@@ -289,3 +289,20 @@
 
 /* Harmony with the custom Pulse scrollbar: the accent pulls from the active theme. */
 :root[data-effects=calm] .pulse-visualizer { filter: none; }
+
+/* ==========================================================================
+   Android WebView budget: the same measured geometry without the per-frame
+   filter passes. The glow that used to be a drop-shadow repaint is carried by
+   the halo stroke and the scene's soft radial light instead.
+   ========================================================================== */
+html[data-platform="android"] .pulse-visualizer.bars[data-live=true],
+html[data-platform="android"] .pulse-visualizer.ribbon[data-live=true],
+html[data-platform="android"] .pulse-visualizer.rings,
+html[data-platform="android"] .pulse-visualizer.widget[data-beat=true] .widget-voice,
+html[data-platform="android"] .pulse-visualizer .spectrum-trace,
+html[data-platform="android"] .pulse-visualizer .spectrum-rings .spectrum-trace,
+html[data-platform="android"] .pulse-visualizer .ring-peak,
+html[data-platform="android"] .pulse-visualizer .spectrum-aura { filter: none; }
+html[data-platform="android"] .pulse-visualizer .spectrum-rings .spectrum-trace { stroke-width: 1.7px; }
+html[data-platform="android"] .pulse-visualizer[data-live=false] .spectrum-trace { filter: none; }
+html[data-platform="android"] .pulse-visualizer.rings[data-beat=true] .ring-bar { stroke-width: 2.3px; }

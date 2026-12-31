@@ -13,6 +13,8 @@ if (isTauri()) {
     getAutostart: () => invoke('get_autostart'),
     setAutostart: enabled => invoke('set_autostart', { enabled }),
     setFocusWindowMode: mode => invoke('set_focus_window_mode', { mode }),
+    setTrayVisualizer: (levels, playing, tooltip = null) => invoke('set_tray_visualizer', { levels, playing, tooltip }),
+    setTaskbarProgress: (percent, playing) => invoke('set_taskbar_progress', { percent, playing }),
     bypassStatus: () => invoke<BypassStatus>('bypass_status'),
     bypassStart: () => invoke<BypassStatus>('bypass_start'),
     bypassStop: () => invoke<BypassStatus>('bypass_stop'),

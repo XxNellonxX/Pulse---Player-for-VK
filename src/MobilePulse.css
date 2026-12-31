@@ -261,13 +261,6 @@
 .mp-track-copy small, .mp-mini-copy small { overflow: hidden; color: var(--muted); font-size: 11px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 .mp-track-side { display: grid; place-items: center; min-width: 28px; color: var(--subtle); font-size: 10px; font-variant-numeric: tabular-nums; }
 .mp-track-duration { opacity: .75; }
-.mp-save-hint { display: grid; place-items: center; width: 23px; height: 23px; border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent); border-radius: 8px; color: var(--accent); }
-/* @legacy-fallback-start */
-@supports not (color: color-mix(in srgb, #fff, #000)) {
-  .mp-save-hint { border: 1px solid rgba(var(--accent-rgb), 0.36); }
-}
-/* @legacy-fallback-end */
-
 
 .mp-playing-mark { display: inline-flex; align-items: flex-end; gap: 2px; width: 17px; height: 16px; }
 .mp-playing-mark i { display: block; width: 3px; height: 6px; border-radius: 3px; background: var(--accent); }
@@ -745,7 +738,7 @@
   .pulse-scene { padding: 0; place-items: stretch; background: color-mix(in srgb, var(--bg) 62%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.1); backdrop-filter: blur(18px) saturate(1.1); }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .pulse-scene { background: rgba(10, NaN, -11, NaN); }
+  .pulse-scene { background: rgba(var(--bg-rgb), 0.62); }
 }
 /* @legacy-fallback-end */
 
@@ -759,7 +752,7 @@
   }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .scene-panel, .pulse-scene.is-lyrics .scene-panel { background: linear-gradient(180deg, rgba(10, NaN, -11, NaN), rgba(10, NaN, -11, NaN)); }
+  .scene-panel, .pulse-scene.is-lyrics .scene-panel { background: linear-gradient(180deg, rgba(var(--bg-rgb), 0.46), rgba(var(--bg-rgb), 0.72)); }
 }
 /* @legacy-fallback-end */
 
@@ -878,7 +871,7 @@
 }
 
 /* Android visual refresh: tactile buttons, sliding navigation and settings tabs. */
-.mp-scroll > .mp-screen-transition { min-height: 100%; animation: mp-screen-in .26s cubic-bezier(.2,.8,.2,1) both; }
+.mp-scroll > .mp-screen-transition { min-height: 100%; }
 @keyframes mp-screen-in { from { opacity: 0; transform: translate3d(0, 9px, 0); } to { opacity: 1; transform: none; } }
 
 .mp-shell button { transition: transform .16s cubic-bezier(.2,.8,.2,1), background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease, opacity .16s ease; }
@@ -1091,3 +1084,529 @@
 .mp-embed .settings-content-swap.is-prev { animation-name: mp-settings-prev; }
 @keyframes mp-settings-next { from { opacity: 0; transform: translate3d(18px, 0, 0); } to { opacity: 1; transform: none; } }
 @keyframes mp-settings-prev { from { opacity: 0; transform: translate3d(-18px, 0, 0); } to { opacity: 1; transform: none; } }
+
+/* ==========================================================================
+   Pulse for Android — 1.0.4 interface refresh
+   Layered glass surfaces, spring navigation, tactile buttons and a liquid
+   tab switcher for settings. Everything is scoped to the phone shell
+   (.mp-shell) and embedded feature views (.mp-embed).
+   ========================================================================== */
+
+/* Ambient depth: accent halo up top, a faint cool counter-light lower down. */
+.mp-shell {
+  background:
+    radial-gradient(120% 44% at 50% -12%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%),
+    radial-gradient(70% 34% at 106% 38%, rgba(93, 126, 255, 0.08), transparent 70%),
+    linear-gradient(180deg, var(--bg), color-mix(in srgb, var(--bg) 88%, #000));
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-shell { background: radial-gradient(120% 44% at 50% -12%, rgba(var(--accent-rgb), 0.14), transparent 70%),
+    radial-gradient(70% 34% at 106% 38%, rgba(93, 126, 255, 0.08), transparent 70%),
+    linear-gradient(180deg, var(--bg), var(--bg)); }
+}
+/* @legacy-fallback-end */
+
+
+/* Direction-aware screen transitions: deeper pages arrive from the right,
+   back returns from the left, tab changes slide gently sideways. */
+.mp-scroll > .mp-screen-transition.is-forward { animation: mp-screen-forward .34s cubic-bezier(.22, .9, .28, 1) backwards; }
+.mp-scroll > .mp-screen-transition.is-back { animation: mp-screen-back .32s cubic-bezier(.22, .9, .28, 1) backwards; }
+.mp-scroll > .mp-screen-transition.is-tab-next { animation: mp-tab-next .3s cubic-bezier(.22, .9, .28, 1) backwards; }
+.mp-scroll > .mp-screen-transition.is-tab-prev { animation: mp-tab-prev .3s cubic-bezier(.22, .9, .28, 1) backwards; }
+.mp-scroll > .mp-screen-transition.is-swap { animation: mp-screen-in .26s cubic-bezier(.2, .8, .2, 1) backwards; }
+@keyframes mp-screen-forward { from { opacity: 0; transform: translate3d(30px, 0, 0) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes mp-screen-back { from { opacity: 0; transform: translate3d(-30px, 0, 0) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes mp-tab-next { from { opacity: 0; transform: translate3d(16px, 0, 0); } to { opacity: 1; transform: none; } }
+@keyframes mp-tab-prev { from { opacity: 0; transform: translate3d(-16px, 0, 0); } to { opacity: 1; transform: none; } }
+
+/* Header buttons: one squircle language for sync, back, search and create. */
+.mp-home-head-actions { display: flex; align-items: center; gap: 8px; }
+.mp-head-button, .mp-round-button, .mp-back, .mp-circle-action {
+  width: 42px; height: 42px; padding: 0;
+  border: 1px solid color-mix(in srgb, var(--text) 11%, transparent);
+  border-radius: 15px;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--panel-2) 92%, #fff 8%), var(--panel));
+  color: var(--text);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .08), 0 8px 18px rgba(0, 0, 0, .22);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-head-button, .mp-round-button, .mp-back, .mp-circle-action { border: 1px solid rgba(var(--text-rgb), 0.11); background: linear-gradient(155deg, var(--panel-2), var(--panel)); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-round-button.is-small { width: 38px; height: 38px; border-radius: 14px; }
+.mp-back { border-radius: 50%; }
+.mp-head-avatar { width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; box-shadow: none; }
+.mp-head-avatar .mp-avatar { width: 38px; height: 38px; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent), 0 8px 18px rgba(0, 0, 0, .3); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-head-avatar .mp-avatar { box-shadow: 0 0 0 1.5px rgba(var(--accent-rgb), 0.45), 0 8px 18px rgba(0, 0, 0, .3); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-head-button:active:not(:disabled), .mp-round-button:active:not(:disabled), .mp-back:active:not(:disabled), .mp-circle-action:active:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel-2));
+  color: var(--accent);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-head-button:active:not(:disabled), .mp-round-button:active:not(:disabled), .mp-back:active:not(:disabled), .mp-circle-action:active:not(:disabled) { border-color: rgba(var(--accent-rgb), 0.42); background: rgba(var(--accent-rgb), 0.13); }
+}
+/* @legacy-fallback-end */
+
+
+/* Primary and secondary actions: clear hierarchy, soft inner light. */
+.mp-connect-button { min-height: 52px; border-radius: 18px; font-size: 13.5px; letter-spacing: -.01em; }
+.mp-secondary-button {
+  min-height: 44px; border-radius: 16px;
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--panel-2) 88%, transparent), color-mix(in srgb, var(--panel) 78%, transparent));
+  box-shadow: inset 0 1px rgba(255, 255, 255, .06), 0 8px 18px rgba(0, 0, 0, .16);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-secondary-button { border-color: rgba(var(--text-rgb), 0.1); background: linear-gradient(160deg, rgba(var(--panel-2-rgb), 0.88), rgba(var(--panel-rgb), 0.78)); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-secondary-button svg { color: var(--accent); }
+.mp-secondary-button:active:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-2));
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-secondary-button:active:not(:disabled) { border-color: rgba(var(--accent-rgb), 0.36); background: rgba(var(--accent-rgb), 0.12); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-wide-button { min-height: 46px; border-radius: 18px; }
+.mp-mix-hero .mp-hero-play { background: linear-gradient(180deg, #ffffff, #e6ebe4); color: #0f1410; box-shadow: 0 10px 24px rgba(0, 0, 0, .32), inset 0 1px #fff; }
+.mp-mix-hero .mp-hero-icon { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .16); }
+.mp-mix-hero .mp-hero-icon:active { background: rgba(255, 255, 255, .18); }
+
+/* Search box with a soft accent focus ring. */
+.mp-search-box { height: 52px; border-radius: 19px; transition: border-color .2s ease, box-shadow .2s ease; }
+.mp-search-box:focus-within { box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .16), 0 10px 26px rgba(0, 0, 0, .22); }
+
+/* Search scopes as airy pills instead of flat tabs. */
+.mp-scope-row { gap: 7px; padding: 2px 16px 6px; }
+.mp-scope-row button {
+  min-height: 37px; padding: 0 15px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  background: color-mix(in srgb, var(--panel) 74%, transparent);
+  color: var(--muted); font-size: 12px; font-weight: 650;
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-scope-row button { border: 1px solid rgba(var(--text-rgb), 0.09); background: rgba(var(--panel-rgb), 0.74); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-scope-row button.active {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 24%, var(--panel-2)), color-mix(in srgb, var(--accent) 9%, var(--panel-2)));
+  color: var(--accent);
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--accent) 14%, transparent), inset 0 1px rgba(255, 255, 255, .12);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-scope-row button.active { border-color: rgba(var(--accent-rgb), 0.42); background: linear-gradient(160deg, rgba(var(--accent-rgb), 0.24), rgba(var(--accent-rgb), 0.09)); box-shadow: 0 8px 18px rgba(var(--accent-rgb), 0.14), inset 0 1px rgba(255, 255, 255, .12); }
+}
+/* @legacy-fallback-end */
+
+
+/* Library segmented control with a sliding thumb driven by --mp-seg. */
+.mp-segment {
+  position: relative; overflow: hidden; padding: 4px; gap: 4px; border-radius: 21px;
+  border-color: color-mix(in srgb, var(--text) 9%, transparent);
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-segment { border-color: rgba(var(--text-rgb), 0.09); background: rgba(var(--panel-rgb), 0.86); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-segment::before {
+  content: ''; position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px;
+  width: calc((100% - 12px) / 2); border-radius: 17px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 30%, var(--panel-2)), color-mix(in srgb, var(--accent) 12%, var(--panel-2)));
+  box-shadow: 0 8px 18px rgba(var(--accent-rgb), .16), inset 0 1px rgba(255, 255, 255, .14);
+  transform: translateX(calc(var(--mp-seg, 0) * 100% + var(--mp-seg, 0) * 4px));
+  transition: transform .36s cubic-bezier(.3, 1.2, .36, 1);
+  pointer-events: none;
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-segment::before { background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.3), rgba(var(--accent-rgb), 0.12)); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-segment button { position: relative; z-index: 1; min-height: 42px; border-radius: 17px; background: transparent; color: var(--muted); font-size: 12.5px; transition: color .2s ease; }
+.mp-segment button.active { background: transparent; color: var(--accent); box-shadow: none; }
+
+/* Track rows and per-track controls. */
+.mp-track { border-radius: 18px; }
+.mp-track-main { border-radius: 18px; transition: background-color .18s ease; }
+.mp-track-main:active { background: color-mix(in srgb, var(--text) 5%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-track-main:active { background: rgba(var(--text-rgb), 0.05); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-track-art { border-radius: 15px; box-shadow: 0 6px 14px rgba(0, 0, 0, .22); }
+.mp-track-more { border-radius: 15px; }
+.mp-track-more:active { background: rgba(var(--text-rgb), .08); color: var(--text); }
+.mp-track-add {
+  width: 36px; height: 36px; border-radius: 13px;
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-track-add { border-color: rgba(var(--accent-rgb), 0.32); background: rgba(var(--accent-rgb), 0.12); }
+}
+/* @legacy-fallback-end */
+
+
+/* Quick tiles and shortcut cards: deeper lift on press. */
+.mp-quick-tile { border-radius: 21px; }
+.mp-quick-tile .mp-tile-icon { border-radius: 14px; }
+.mp-shortcut-grid button { min-height: 96px; border-radius: 22px; }
+.mp-shortcut-grid button > span { width: 34px; height: 34px; border-radius: 12px; }
+.mp-search-suggestions button { border-radius: 20px; }
+
+/* Profile groups become grouped cards with generous separate rows. */
+.mp-profile-group {
+  padding: 8px 6px 6px; border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
+  border-radius: 24px; background: color-mix(in srgb, var(--panel) 62%, transparent);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .04), 0 12px 26px rgba(0, 0, 0, .14);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-profile-group { border: 1px solid rgba(var(--text-rgb), 0.07); background: rgba(var(--panel-rgb), 0.62); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-profile-group h2 { margin: 2px 10px 5px; }
+.mp-profile-row { min-height: 54px; border-radius: 17px; padding: 6px 8px; }
+.mp-profile-row:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-profile-row:active:not(:disabled) { background: rgba(var(--accent-rgb), 0.1); }
+}
+/* @legacy-fallback-end */
+
+
+/* Floating dock: richer glass, big round accent play, spring tab indicator. */
+.mp-dock {
+  border-radius: 30px;
+  border-color: color-mix(in srgb, var(--text) 13%, transparent);
+  background:
+    radial-gradient(90% 130% at 10% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 62%),
+    linear-gradient(155deg, var(--panel-2), var(--panel));
+  box-shadow: 0 22px 48px rgba(0, 0, 0, .42), inset 0 1px rgba(255, 255, 255, .09);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-dock { border-color: rgba(var(--text-rgb), 0.13); background: radial-gradient(90% 130% at 10% 0%, rgba(var(--accent-rgb), 0.1), transparent 62%),
+    linear-gradient(155deg, var(--panel-2), var(--panel)); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-mini-player { gap: 6px; min-height: 68px; padding: 9px 8px 11px 10px; border-bottom-color: color-mix(in srgb, var(--text) 8%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-mini-player { border-bottom-color: rgba(var(--text-rgb), 0.08); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-mini-art { width: 46px; height: 46px; border-radius: 15px; box-shadow: 0 8px 18px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 255, 255, .08); }
+.mp-mini-copy strong { font-size: 13px; letter-spacing: -.01em; }
+.mp-mini-button { width: 42px; height: 44px; border-radius: 15px; }
+.mp-mini-button:not(.is-primary):active { background: rgba(var(--text-rgb), .08); color: var(--text); }
+.mp-mini-button.is-primary {
+  width: 46px; height: 46px; border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: linear-gradient(150deg, var(--accent), color-mix(in srgb, var(--accent) 78%, #000));
+  color: var(--accent-ink);
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 32%, transparent), inset 0 1px rgba(255, 255, 255, .45);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-mini-button.is-primary { border: 1px solid rgba(var(--accent-rgb), 0.55); background: linear-gradient(150deg, var(--accent), var(--accent)); box-shadow: 0 8px 20px rgba(var(--accent-rgb), 0.32), inset 0 1px rgba(255, 255, 255, .45); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-mini-progress { right: 16px; bottom: 1px; left: 16px; height: 3px; }
+
+.mp-tabbar { gap: 2px; min-height: 62px; padding: 5px 6px 6px; }
+.mp-tab-indicator {
+  top: 5px; bottom: 6px; left: 6px;
+  width: calc((100% - 20px) / 5); border-radius: 19px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--accent) 7%, transparent));
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 14%, transparent), inset 0 1px rgba(255, 255, 255, .12);
+  transform: translateX(calc(var(--mp-tab, 0) * 100% + var(--mp-tab, 0) * 2px));
+  transition: transform .42s cubic-bezier(.3, 1.25, .36, 1);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-tab-indicator { border: 1px solid rgba(var(--accent-rgb), 0.3); background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.2), rgba(var(--accent-rgb), 0.07)); box-shadow: 0 8px 20px rgba(var(--accent-rgb), 0.14), inset 0 1px rgba(255, 255, 255, .12); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-tabbar button { gap: 3px; min-height: 50px; padding: 4px 1px 3px; border-radius: 19px; font-size: 9.5px; letter-spacing: .01em; }
+.mp-tabbar button svg { transition: transform .3s cubic-bezier(.3, 1.4, .4, 1), color .2s ease, filter .25s ease; }
+.mp-tabbar button.active svg { transform: translateY(-2px) scale(1.08); filter: drop-shadow(0 3px 8px rgba(var(--accent-rgb), .55)); animation: mp-tab-pop .42s cubic-bezier(.3, 1.5, .4, 1); }
+@keyframes mp-tab-pop { 0% { transform: translateY(0) scale(.9); } 55% { transform: translateY(-3px) scale(1.14); } 100% { transform: translateY(-2px) scale(1.08); } }
+
+/* Settings: liquid pill follows the active chip; chips stay legible while
+   the rail auto-centres, and content follows the finger before snapping. */
+.settings-nav-pill { display: none; }
+.mp-embed .settings-nav {
+  position: relative; gap: 2px; margin: 0 -4px 14px; padding: 5px;
+  border-radius: 22px;
+  border-color: color-mix(in srgb, var(--text) 9%, transparent);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .04), 0 12px 24px rgba(0, 0, 0, .16);
+  scroll-padding: 5px 24px;
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-embed .settings-nav { border-color: rgba(var(--text-rgb), 0.09); background: rgba(var(--panel-rgb), 0.72); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-embed .settings-nav-pill {
+  display: block; position: absolute; z-index: 0; top: 5px; height: 38px;
+  left: var(--mp-pill-x, 0px); width: var(--mp-pill-w, 0px);
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  background: linear-gradient(140deg, color-mix(in srgb, var(--accent) 28%, var(--panel-2)), color-mix(in srgb, var(--accent) 10%, var(--panel)));
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 18%, transparent), inset 0 1px rgba(255, 255, 255, .14);
+  opacity: 0; transform: scale(.92); pointer-events: none;
+  transition: left .36s cubic-bezier(.3, 1.15, .36, 1), width .36s cubic-bezier(.3, 1.15, .36, 1), opacity .2s ease, transform .26s cubic-bezier(.3, 1.3, .4, 1);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-embed .settings-nav-pill { border: 1px solid rgba(var(--accent-rgb), 0.36); background: linear-gradient(140deg, rgba(var(--accent-rgb), 0.28), rgba(var(--accent-rgb), 0.1)); box-shadow: 0 8px 20px rgba(var(--accent-rgb), 0.18), inset 0 1px rgba(255, 255, 255, .14); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-embed .settings-nav-pill.is-ready { opacity: 1; transform: none; }
+.mp-embed .settings-nav button {
+  position: relative; z-index: 1; min-height: 38px; padding: 0 14px;
+  border: 0; border-radius: 16px; background: transparent; box-shadow: none;
+  color: var(--muted); font-size: 11.5px; font-weight: 650;
+  transition: color .2s ease, transform .18s ease;
+}
+.mp-embed .settings-nav button > svg:first-child { color: var(--muted); transition: color .2s ease, transform .3s cubic-bezier(.3, 1.4, .4, 1); }
+.mp-embed .settings-nav button.active { border: 0; background: transparent; box-shadow: none; color: var(--accent); }
+.mp-embed .settings-nav button.active > svg:first-child { color: var(--accent); transform: scale(1.12) rotate(-4deg); }
+.mp-embed .settings-nav button:active:not(:disabled) { transform: scale(.95); }
+.mp-embed .settings-content-swap { animation-duration: .32s; animation-timing-function: cubic-bezier(.22, .9, .28, 1); }
+@keyframes mp-settings-next { from { opacity: 0; transform: translate3d(34px, 0, 0) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes mp-settings-prev { from { opacity: 0; transform: translate3d(-34px, 0, 0) scale(.985); } to { opacity: 1; transform: none; } }
+
+/* Settings controls restyled for thumbs: glass cards and larger switches. */
+.mp-embed .setting-card, .mp-embed .setting-toggle, .mp-embed .about-card {
+  border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+  border-radius: 20px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--panel-2) 92%, transparent), color-mix(in srgb, var(--panel) 86%, transparent));
+  box-shadow: inset 0 1px rgba(255, 255, 255, .05), 0 10px 22px rgba(0, 0, 0, .15);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-embed .setting-card, .mp-embed .setting-toggle, .mp-embed .about-card { border: 1px solid rgba(var(--text-rgb), 0.08); background: linear-gradient(160deg, rgba(var(--panel-2-rgb), 0.92), rgba(var(--panel-rgb), 0.86)); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-embed .toggle { width: 46px; height: 28px; padding: 3px; border-radius: 999px; transition: background-color .22s ease; }
+.mp-embed .toggle span { width: 22px; height: 22px; border-radius: 50%; opacity: .92; transition: transform .26s cubic-bezier(.3, 1.3, .4, 1), opacity .2s ease, background-color .2s ease; }
+.mp-embed .toggle.on span { transform: translateX(18px); }
+
+/* Track action sheet: stacked rows read faster on a phone than a tile grid. */
+.mp-sheet-backdrop { background: rgba(2, 4, 6, .62); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+.mp-action-sheet { border-radius: 30px; padding: 8px 12px 14px; }
+.mp-sheet-handle { width: 40px; height: 4px; margin-bottom: 10px; }
+.mp-sheet-actions { grid-template-columns: 1fr; gap: 3px; margin-top: 8px; }
+.mp-sheet-actions button {
+  min-height: 52px; padding: 8px 10px; border-radius: 16px;
+  border: 1px solid transparent; background: transparent;
+  font-size: 13px; font-weight: 600;
+}
+.mp-sheet-actions button:active { background: color-mix(in srgb, var(--accent) 11%, transparent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-sheet-actions button:active { background: rgba(var(--accent-rgb), 0.11); border-color: rgba(var(--accent-rgb), 0.2); }
+}
+/* @legacy-fallback-end */
+
+
+.mp-sheet-actions button > span {
+  width: 34px; height: 34px; border-radius: 12px;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 22%, var(--panel-2)), color-mix(in srgb, var(--accent) 8%, var(--panel-2)));
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-sheet-actions button > span { background: linear-gradient(150deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.08)); }
+}
+/* @legacy-fallback-end */
+
+
+/* Legacy WebView (Chromium 91): solid equivalents for every new translucent
+   accent surface so the refresh stays crisp without color-mix(). */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .mp-head-button, .mp-round-button, .mp-back, .mp-circle-action { border-color: var(--line); background: linear-gradient(155deg, var(--panel-2), var(--panel)); }
+  .mp-secondary-button { border-color: var(--line); background: linear-gradient(160deg, rgba(var(--panel-2-rgb), .92), rgba(var(--panel-rgb), .84)); }
+  .mp-secondary-button:active:not(:disabled) { border-color: var(--accent); background: var(--panel-2); }
+  .mp-search-box { border-color: var(--line); background: var(--panel-2); }
+  .mp-scope-row button { border-color: var(--line); background: var(--panel); color: var(--muted); }
+  .mp-scope-row button.active { border-color: var(--accent); background: var(--panel-2); color: var(--accent); }
+  .mp-segment { border-color: var(--line); background: var(--panel); }
+  .mp-segment::before { background: rgba(var(--accent-rgb), .24); }
+  .mp-segment button.active { color: var(--accent); }
+  .mp-track-add { border-color: var(--accent); background: var(--panel-2); }
+  .mp-profile-group { border-color: var(--line); background: var(--panel); }
+  .mp-dock { border-color: var(--line); background: linear-gradient(155deg, var(--panel-2), var(--panel)); }
+  .mp-mini-button.is-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+  .mp-tab-indicator { border-color: var(--accent); background: var(--panel-2); }
+  .mp-embed .settings-nav { border-color: var(--line); background: var(--panel); }
+  .mp-embed .settings-nav-pill { border-color: var(--accent); background: var(--panel-2); box-shadow: none; }
+  .mp-embed .settings-nav button, .mp-embed .settings-nav button.active { border: 0; background: transparent; box-shadow: none; }
+  .mp-embed .settings-nav button.active { color: var(--accent); }
+  .mp-embed .setting-card, .mp-embed .setting-toggle, .mp-embed .about-card { border-color: var(--line); background: var(--panel); }
+  .mp-action-sheet { border-color: var(--line); background: linear-gradient(160deg, var(--panel-2), var(--panel)); }
+  .mp-sheet-actions button:active { background: rgba(var(--accent-rgb), .12); }
+  .mp-sheet-actions button > span { background: var(--panel-2); }
+}
+
+/* Settings cards stack on a phone: copy first, control underneath, so the
+   style chooser and sliders get the full width instead of a narrow column. */
+.mp-embed .setting-card { flex-direction: column; align-items: stretch; gap: 12px; }
+.mp-embed .setting-card-copy { max-width: none; }
+.mp-embed .setting-toggle { gap: 12px; }
+.mp-embed .setting-card input[type=range] { width: 100%; }
+.mp-embed .settings-content .style-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0;
+}
+.mp-embed .style-grid .style-option { flex: initial; min-width: 0; padding: 10px 8px; border-radius: 14px; }
+.mp-embed .style-option strong { font-size: 11.5px; line-height: 1.25; }
+.mp-embed .style-option small { font-size: 9px; line-height: 1.4; }
+.mp-embed .style-preview { height: 34px; }
+
+/* ==========================================================================
+   Phone performance layer · 1.0.4
+   The same surfaces and motion, rendered with techniques that stay cheap in
+   Android System WebView while audio is decoding and the library syncs:
+   no live full-screen backdrop blur, no filter() on animated elements, no
+   layout-bound keyframes, no permanent compositing layer over long lists and
+   no rendering work for rows that are off screen.
+   ========================================================================== */
+
+/* Track rows are the longest lists in the app. Off-screen rows keep their
+   height and scroll position, but layout, paint and animation skip them. */
+.mp-track { content-visibility: auto; contain-intrinsic-size: 64px; }
+.mp-playlist-row { content-visibility: auto; contain-intrinsic-size: 66px; }
+
+/* Equaliser bars animate with transform (GPU) instead of height (layout). */
+.mp-playing-mark i { transform-origin: 50% 100%; }
+.mp-playing-mark.is-playing i { animation: mp-bars-scale .8s ease-in-out infinite alternate; }
+@keyframes mp-bars-scale { from { transform: scaleY(1); } to { transform: scaleY(.4); } }
+
+/* Tab icon: a moving drop-shadow filter repaints every frame; at 22px the
+   accent colour alone reads the same. */
+.mp-tabbar button.active svg { filter: none; }
+
+/* Action sheet scrim: a plain dim instead of blurring the page behind it. */
+.mp-sheet-backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(2, 4, 6, .74); }
+
+/* Floating dock keeps its depth with a shorter shadow blur. */
+.mp-dock { box-shadow: 0 12px 28px rgba(0, 0, 0, .4), inset 0 1px rgba(255, 255, 255, .09); }
+
+@media (max-width: 700px) {
+  /* Player scene on a phone: the glass look comes from layered gradients.
+     Re-blurring the page behind the scene on every audio frame is what made
+     the phone WebView drop frames. */
+  :root[data-platform='android'] .pulse-scene {
+    background: linear-gradient(180deg, rgba(var(--bg-rgb), .92), rgba(var(--bg-rgb), .97));
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  :root[data-platform='android'] .scene-panel,
+  :root[data-platform='android'] .pulse-scene.is-lyrics .scene-panel { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+  /* Soft glow behind the cover without a 26px blur filter. */
+  :root[data-platform='android'] .scene-art-aura {
+    filter: none;
+    opacity: calc(.3 + var(--level, 0) * .2 + var(--beat, 0) * .14);
+    background: radial-gradient(circle at 38% 32%, color-mix(in srgb, var(--scene-a, var(--accent)) 78%, transparent), transparent 70%);
+  }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  :root[data-platform='android'] .scene-art-aura { background: radial-gradient(circle at 38% 32%, rgba(var(--accent-rgb), 0.78), transparent 70%); }
+}
+/* @legacy-fallback-end */
+
+
+  /* Wave ribbon: its glow is painted by the canvas; the CSS drop-shadow
+     filter over it would only repaint the strip on every frame. */
+  :root[data-platform='android'] .pulse-visualizer.ribbon.scene-mobile-wave { filter: none; }
+
+  :root[data-platform='android'] .scene-art,
+  :root[data-platform='android'] .pulse-scene[data-wow="true"] .scene-art { box-shadow: 0 12px 28px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .08); }
+  :root[data-platform='android'] .scene-glass { box-shadow: inset 0 1px rgba(255, 255, 255, .06), 0 8px 18px rgba(0, 0, 0, .2); }
+  :root[data-platform='android'] .scene-mobile-dock { box-shadow: 0 10px 24px rgba(0, 0, 0, .5), inset 0 1px rgba(255, 255, 255, .1); }
+}
+
+
+/* Overlays shown while music plays: the dimmed backdrop becomes a solid scrim
+   instead of a blurred snapshot that would be re-blurred on every tick. */
+:root[data-platform='android'] .share-backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(var(--bg-rgb), .9); }
+:root[data-platform='android'] .modal-backdrop,
+:root[data-platform='android'] .playlist-composer-backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(5, 7, 13, .84); }
+:root[data-platform='android'] .queue-panel.queue-panel { -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-platform='android'] .toast,
+:root[data-platform='android'] .notification-card { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--panel-2); }
+
+/* Desktop feature pages embedded in the phone shell keep their gradients and
+   borders, but no longer blur the scrolling page underneath. */
+.mp-embed *, .mp-embed *::before, .mp-embed *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* Profile nickname: the listener can choose any name; it is stored in settings. */
+.mp-profile-name-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mp-profile-name-row h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-rename-button { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 11px; border: 1px solid rgba(var(--text-rgb), .14); background: rgba(var(--panel-2-rgb), .8); color: var(--accent); transition: transform .16s ease, border-color .16s ease; }
+.mp-rename-button:active { transform: scale(.92); border-color: rgba(var(--accent-rgb), .5); }
+.mp-rename-sheet { display: flex; flex-direction: column; gap: 8px; padding: 10px 20px 22px; }
+.mp-rename-sheet h2 { margin: 0; font-size: 21px; line-height: 1.2; }
+.mp-rename-sheet p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.mp-rename-sheet form { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.mp-rename-input { width: 100%; min-height: 50px; padding: 0 16px; border-radius: 16px; border: 1px solid rgba(var(--accent-rgb), .45); background: rgba(var(--panel-2-rgb), .92); color: var(--text); font-size: 16px; outline: none; }
+.mp-rename-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .2); }
+.mp-rename-actions { display: flex; align-items: center; gap: 10px; }
+.mp-rename-actions .mp-primary-button { flex: 1; min-height: 48px; border-radius: 16px; border: 0; background: var(--accent); color: #0b1206; font-weight: 700; font-size: 15px; }
+.mp-rename-actions .mp-primary-button:active { transform: scale(.98); }
+.mp-rename-actions .mp-text-button { flex: none; color: var(--muted); font-size: 13px; padding: 8px 10px; }
+.mp-login-status { margin: 2px 0 0; padding: 9px 12px; border-radius: 14px; background: rgba(var(--accent-rgb), .1); border: 1px solid rgba(var(--accent-rgb), .22); color: var(--text); font-size: 12.5px; line-height: 1.4; }

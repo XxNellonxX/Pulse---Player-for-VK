@@ -74,7 +74,7 @@
 .account-card .account-icon,.sc-service-icon{border-radius:10px;width:38px;height:38px}.account-card>div:nth-child(2){flex:1}.account-card .primary-button,.account-card .secondary-button{width:auto;flex:none}.capability-list{margin:0 24px 20px;border-radius:10px;border-color:color-mix(in srgb,var(--line) 80%,transparent);background:color-mix(in srgb,var(--bg) 17%,transparent)}
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .capability-list { border-color: rgba(var(--line-rgb), 0.8); background: rgba(10, NaN, -11, NaN); }
+  .capability-list { border-color: rgba(var(--line-rgb), 0.8); background: rgba(var(--bg-rgb), 0.17); }
 }
 /* @legacy-fallback-end */
 
@@ -99,7 +99,7 @@
 .settings-content .style-grid{display:flex;flex-wrap:wrap;gap:8px;padding:0 24px 20px}.style-grid .style-option{display:grid;justify-items:start;flex:1 1 130px;position:relative;background:color-mix(in srgb,var(--bg) 19%,transparent);border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--text);gap:5px;text-align:left}
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .style-grid .style-option { background: rgba(10, NaN, -11, NaN); }
+  .style-grid .style-option { background: rgba(var(--bg-rgb), 0.19); }
 }
 /* @legacy-fallback-end */
 
@@ -116,7 +116,7 @@
 .settings-content .sc-settings{padding-bottom:6px}.sc-settings>.sc-connection{margin:0 24px 18px;padding:15px 16px;border-radius:12px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 15%,transparent);display:flex;align-items:center;gap:12px}
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .sc-settings>.sc-connection { background: rgba(10, NaN, -11, NaN); }
+  .sc-settings>.sc-connection { background: rgba(var(--bg-rgb), 0.15); }
 }
 /* @legacy-fallback-end */
 
@@ -180,7 +180,7 @@
 .settings-content .sc-settings>.sc-search-entry{margin:0 24px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--bg) 15%,transparent)}
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .settings-content .sc-settings>.sc-search-entry { background: rgba(10, NaN, -11, NaN); }
+  .settings-content .sc-settings>.sc-search-entry { background: rgba(var(--bg-rgb), 0.15); }
 }
 /* @legacy-fallback-end */
 
@@ -188,7 +188,7 @@
 .settings-content .sc-settings>.sc-owner{margin:0 24px;border-radius:12px;border:1px solid var(--line);background:color-mix(in srgb,var(--bg) 15%,transparent);padding:15px 16px}
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .settings-content .sc-settings>.sc-owner { background: rgba(10, NaN, -11, NaN); }
+  .settings-content .sc-settings>.sc-owner { background: rgba(var(--bg-rgb), 0.15); }
 }
 /* @legacy-fallback-end */
 
@@ -200,3 +200,9 @@
 @container(max-width:460px){.settings-content .settings-section.themes-settings>p.theme-footnote{margin-left:18px;margin-right:18px}}
 .settings-content>.settings-section+.settings-section{margin-top:16px}
 .yandex-source .sc-owner{margin-top:0}
+
+/* Локальное имя профиля: поле и кнопки внутри карточки настроек. */
+.profile-name-field{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.profile-name-field input{flex:1 1 180px;min-width:0;min-height:42px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);font-size:14px;outline:none}
+.profile-name-field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(var(--accent-rgb),.18)}
+.profile-name-field .secondary-button{min-height:42px}

@@ -15,7 +15,7 @@ mod platform {
             Media::Audio::{
                 eRender, IAudioSessionControl, IAudioSessionControl2, IAudioSessionManager2,
                 IAudioSessionNotification, IAudioSessionNotification_Impl, IMMDeviceEnumerator,
-                MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+                ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
             },
             System::{
                 Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -143,6 +143,76 @@ mod platform {
         }
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct SessionMix { volume: f32, muted: bool }
+
+    impl SessionMix {
+        fn is_default(self) -> bool { !self.muted && (self.volume - 1.0).abs() < 0.005 }
+        fn differs(self, other: SessionMix) -> bool {
+            self.muted != other.muted || (self.volume - other.volume).abs() > 0.01
+        }
+    }
+
+    /// Remembers the volume the listener chose in the Windows mixer and hands it
+    /// to newly created WebView2 sessions. A renderer restart otherwise opens a
+    /// fresh WASAPI session at 100% and the mixer slider visibly snaps back.
+    #[derive(Default)]
+    struct VolumeMemory {
+        sessions: HashMap<String, SessionMix>,
+        preferred: Option<SessionMix>,
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum VolumeAction { Keep, Apply(SessionMix), Remember(SessionMix) }
+
+    fn plan_volume(current: SessionMix, seen: Option<SessionMix>, preferred: Option<SessionMix>) -> VolumeAction {
+        match seen {
+            // The same session changed: treat it as a deliberate mixer edit.
+            Some(last) => if current.differs(last) { VolumeAction::Remember(current) } else { VolumeAction::Keep },
+            // A brand-new session: restore the listener's level when the system
+            // handed us a default one, otherwise remember what the system kept.
+            None => match preferred {
+                Some(preferred) if current.is_default() && !preferred.is_default() => VolumeAction::Apply(preferred),
+                // A fresh session that is merely muted at 100% is the system's
+                // own quirk, not a mixer edit: never adopt it as the listener's
+                // preferred level.
+                _ if !current.is_default() && !current.muted => VolumeAction::Remember(current),
+                _ => VolumeAction::Keep,
+            },
+        }
+    }
+
+    unsafe fn manage_volume(
+        session: &IAudioSessionControl,
+        owned: &HashSet<u32>,
+        memory: &mut VolumeMemory,
+        alive: &mut HashSet<String>,
+    ) -> Result<()> {
+        let detailed: IAudioSessionControl2 = session.cast()?;
+        if !owned.contains(&detailed.GetProcessId()?) { return Ok(()); }
+        let Some(id) = take_string(detailed.GetSessionInstanceIdentifier()) else { return Ok(()); };
+        alive.insert(id.clone());
+        let simple: ISimpleAudioVolume = session.cast()?;
+        let current = SessionMix {
+            volume: simple.GetMasterVolume()?.clamp(0.0, 1.0),
+            muted: simple.GetMute()?.as_bool(),
+        };
+        let seen = memory.sessions.get(&id).copied();
+        match plan_volume(current, seen, memory.preferred) {
+            VolumeAction::Keep => { memory.sessions.insert(id, current); }
+            VolumeAction::Remember(value) => {
+                memory.preferred = Some(value);
+                memory.sessions.insert(id, value);
+            }
+            VolumeAction::Apply(value) => {
+                simple.SetMasterVolume(value.volume, &GROUP)?;
+                simple.SetMute(value.muted, &GROUP)?;
+                memory.sessions.insert(id, value);
+            }
+        }
+        Ok(())
+    }
+
     unsafe fn brand(session: &IAudioSessionControl, owned: &HashSet<u32>, icon: &HSTRING) -> Result<()> {
         let detailed: IAudioSessionControl2 = session.cast()?;
         if !owned.contains(&detailed.GetProcessId()?) { return Ok(()); }
@@ -160,12 +230,14 @@ mod platform {
     unsafe fn refresh(
         enumerator: &IMMDeviceEnumerator,
         watches: &mut HashMap<String, EndpointWatch>,
+        memory: &mut VolumeMemory,
         wake: &SyncSender<()>,
         root: u32,
         icon: &HSTRING,
     ) -> Result<()> {
         let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         let mut live = HashSet::new();
+        let mut alive_sessions = HashSet::new();
         let owned = process_tree(root);
         for index in 0..devices.GetCount()? {
             let Ok(device) = devices.Item(index) else { continue; };
@@ -185,11 +257,15 @@ mod platform {
             // GetCount also enables session-created notifications on this manager.
             if let Ok(count) = sessions.GetCount() {
                 for index in 0..count {
-                    if let Ok(session) = sessions.GetSession(index) { let _ = brand(&session, &owned.owned, icon); }
+                    if let Ok(session) = sessions.GetSession(index) {
+                        let _ = brand(&session, &owned.owned, icon);
+                        let _ = manage_volume(&session, &owned.owned, memory, &mut alive_sessions);
+                    }
                 }
             }
         }
         watches.retain(|id, _| live.contains(id));
+        memory.sessions.retain(|id, _| alive_sessions.contains(id));
         Ok(())
     }
 
@@ -205,12 +281,15 @@ mod platform {
                 };
                 let (wake, receiver) = sync_channel(1);
                 let mut watches = HashMap::new();
+                // Survives audio-service restarts: the listener's mixer level is
+                // remembered for this process even if AudioSrv is recreated.
+                let mut memory = VolumeMemory::default();
                 loop {
                     // AudioSrv can restart. Recreate its enumerator and subscriptions.
                     let enumerator: Result<IMMDeviceEnumerator> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL);
                     if let Ok(enumerator) = enumerator {
                         loop {
-                            if refresh(&enumerator, &mut watches, &wake, root, &icon).is_err() { break; }
+                            if refresh(&enumerator, &mut watches, &mut memory, &wake, root, &icon).is_err() { break; }
                             // Session-created callbacks wake immediately. Reconciliation also
                             // discovers newly connected output devices, without a hot poll.
                             if receiver.recv_timeout(Duration::from_secs(5)).is_ok() {
@@ -243,6 +322,25 @@ mod platform {
         fn stale_parent_pid_cannot_relabel_another_apps_audio() {
             let candidates = [Process { pid: 2, parent: 1, created: 5 }, Process { pid: 3, parent: 2, created: 30 }];
             assert_eq!(owned_processes(1, 10, &candidates), HashSet::from([1]));
+        }
+        #[test]
+        fn new_session_inherits_the_mixer_volume() {
+            let preferred = SessionMix { volume: 0.35, muted: false };
+            let fresh = SessionMix { volume: 1.0, muted: false };
+            assert_eq!(plan_volume(fresh, None, Some(preferred)), VolumeAction::Apply(preferred));
+        }
+        #[test]
+        fn deliberate_mixer_edits_are_remembered() {
+            let last = SessionMix { volume: 0.35, muted: false };
+            let changed = SessionMix { volume: 0.62, muted: false };
+            assert_eq!(plan_volume(changed, Some(last), Some(last)), VolumeAction::Remember(changed));
+            assert_eq!(plan_volume(last, Some(last), Some(last)), VolumeAction::Keep);
+        }
+        #[test]
+        fn untouched_default_stays_default() {
+            let fresh = SessionMix { volume: 1.0, muted: false };
+            assert_eq!(plan_volume(fresh, None, None), VolumeAction::Keep);
+            assert_eq!(plan_volume(SessionMix { volume: 1.0, muted: true }, None, Some(SessionMix { volume: 0.5, muted: false })), VolumeAction::Keep);
         }
     }
 }

@@ -44,6 +44,10 @@ export type AppSettings = {
   equalizer: EqualizerSettings;
   visualizerEnabled: boolean;
   ambientEffects: boolean;
+  /** Android: show the player and transport buttons on the lock screen. */
+  lockscreenControls?: boolean;
+  /** Local profile nickname chosen by the listener. Empty means "use the VK name". */
+  displayName?: string;
   preferSoundCloud: boolean; preferExplicit: boolean; networkBypass: boolean;
 };
 export type PersistedState = {
@@ -88,6 +92,8 @@ export interface DesktopAPI {
   getAutostart?(): Promise<AutostartStatus>;
   setAutostart?(enabled: boolean): Promise<AutostartStatus>;
   setFocusWindowMode?(mode: 'normal' | 'widget' | 'mini'): Promise<void>;
+  setTrayVisualizer?(levels: number[], playing: boolean, tooltip?: string | null): Promise<void>;
+  setTaskbarProgress?(percent: number | null, playing: boolean): Promise<void>;
   bypassStatus?(): Promise<BypassStatus>;
   bypassStart?(): Promise<BypassStatus>;
   bypassStop?(): Promise<BypassStatus>;

@@ -48,6 +48,13 @@ const PALETTE_AURAS: Record<string, readonly [string, string, string]> = {
 
 export function findPalette(id?: string): ThemePalette | undefined { return THEME_PALETTES.find(theme => theme.id === id) }
 
+function rgbTriplet(hex: string) {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex)
+  if (!match) return null
+  const value = parseInt(match[1], 16)
+  return ((value >> 16) & 255) + ',' + ((value >> 8) & 255) + ',' + (value & 255)
+}
+
 export function accentInk(value: string): '#11130f' | '#ffffff' {
   const rgb = /^#[0-9a-f]{6}$/i.test(value) ? [1, 3, 5].map(index => parseInt(value.slice(index, index + 2), 16) / 255) : [0.74, 1, 0.38]
   const [red, green, blue] = rgb.map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4)
@@ -94,7 +101,7 @@ export function applyTheme(settings: AppSettings): () => void {
     const colors = theme.colors
     const accent = /^#[0-9a-f]{6}$/i.test(settings.accent) ? settings.accent : theme.accent
     const aura = PALETTE_AURAS[theme.id] || [accent, accent, accent]
-    const tokens: Record<string, string> = { '--bg': colors.bg, '--panel': colors.panel, '--panel-2': colors.panel2, '--panel-3': colors.panel3, '--line': colors.line, '--text': colors.text, '--muted': colors.muted, '--subtle': colors.subtle, '--accent': accent, '--accent-ink': accentInk(accent), '--accent-fg': accentForeground(accent, colors.panel), '--aura-1': aura[0], '--aura-2': aura[1], '--aura-3': aura[2], '--aura-opacity': theme.mode === 'high-contrast' ? '0' : theme.mode === 'light' ? '.16' : theme.id === 'glass' ? '.42' : '.32', '--radius': `${theme.radius}px`, '--text-scale': String(Math.max(.85, Math.min(1.35, settings.textScale || 1))), '--shadow': theme.mode === 'light' ? '0 16px 45px #2530270b' : theme.mode === 'high-contrast' ? 'none' : '0 16px 54px #00000030', '--danger': theme.mode === 'light' ? '#a72b37' : '#ffaca1' }
+    const tokens: Record<string, string> = { '--bg': colors.bg, '--panel': colors.panel, '--panel-2': colors.panel2, '--panel-3': colors.panel3, '--line': colors.line, '--text': colors.text, '--muted': colors.muted, '--subtle': colors.subtle, '--accent': accent, '--accent-ink': accentInk(accent), '--accent-fg': accentForeground(accent, colors.panel), '--aura-1': aura[0], '--aura-2': aura[1], '--aura-3': aura[2], '--aura-opacity': theme.mode === 'high-contrast' ? '0' : theme.mode === 'light' ? '.16' : theme.id === 'glass' ? '.42' : '.32', '--radius': `${theme.radius}px`, '--text-scale': String(Math.max(.85, Math.min(1.35, settings.textScale || 1))), '--shadow': theme.mode === 'light' ? '0 16px 45px #2530270b' : theme.mode === 'high-contrast' ? 'none' : '0 16px 54px #00000030', '--danger': theme.mode === 'light' ? '#a72b37' : '#ffaca1', '--bg-rgb': rgbTriplet(colors.bg) || '12,13,15', '--panel-rgb': rgbTriplet(colors.panel) || '21,23,25', '--panel-2-rgb': rgbTriplet(colors.panel2) || '27,30,33', '--panel-3-rgb': rgbTriplet(colors.panel3) || '34,37,41', '--line-rgb': rgbTriplet(colors.line) || '42,45,49', '--muted-rgb': rgbTriplet(colors.muted) || '149,155,162', '--subtle-rgb': rgbTriplet(colors.subtle) || '111,117,125', '--text-rgb': rgbTriplet(colors.text) || '243,244,245', '--accent-rgb': rgbTriplet(accent) || '189,251,104' }
     for (const [key, value] of Object.entries(tokens)) root.style.setProperty(key, value)
   }
   apply()

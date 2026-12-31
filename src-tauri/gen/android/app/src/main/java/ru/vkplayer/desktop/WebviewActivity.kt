@@ -3,8 +3,12 @@ package ru.vkplayer.desktop
 import android.content.Intent
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Secondary Tauri window: the embedded VK Music and Yandex Music pages.
@@ -29,6 +33,11 @@ abstract class PulseWebActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     pageWebView = webView
+    // Lets Rust ask the shared WebView cookie jar whether VK's session
+    // cookie is already present. VK's pages do not expose the signed-in
+    // account everywhere in the sign-in flow, while the cookie survives
+    // redirects, single-page navigation and app relaunches.
+    webView.addJavascriptInterface(PulseAuthBridge(), "PulseAuth")
     // VK and Yandex Music are requested as desktop pages. Lay them out at the
     // page's own width and zoom the whole page into the phone screen.
     webView.settings.useWideViewPort = true
@@ -107,10 +116,71 @@ abstract class PulseWebActivity : TauriActivity() {
   fun openDesktopAudio() {
     runOnUiThread {
       val web = pageWebView ?: return@runOnUiThread
+      // Persist the freshly issued VK cookies right away: the app may be
+      // swiped away from recents before Chromium flushes them on its own,
+      // and the next launch must reconnect without asking to sign in again.
+      try { CookieManager.getInstance().flush() } catch (_: Exception) { }
       web.settings.userAgentString = DESKTOP_USER_AGENT
       web.settings.useWideViewPort = true
       web.settings.loadWithOverviewMode = true
       web.loadUrl("https://vk.com/audio")
+    }
+  }
+
+  /**
+   * A page requested with the desktop user agent (restore of a saved session
+   * or the manual VK Music window) asked for credentials. The desktop sign-in
+   * document does not fit a phone, so the same window returns to the mobile
+   * user agent and opens VK's mobile login form with the existing cookies.
+   */
+  fun openMobileLogin() {
+    runOnUiThread {
+      val web = pageWebView ?: return@runOnUiThread
+      val current = web.url ?: ""
+      if (current.startsWith("https://m.vk.com") || current.startsWith("https://m.vk.ru")) return@runOnUiThread
+      // null restores the WebView's default (mobile) user agent.
+      web.settings.userAgentString = null
+      web.settings.useWideViewPort = true
+      web.settings.loadWithOverviewMode = true
+      web.loadUrl("https://m.vk.com/login")
+    }
+  }
+
+  /** True when the shared cookie jar holds a live VK session cookie. */
+  private fun vkSessionCookie(): Boolean {
+    val manager = CookieManager.getInstance()
+    for (host in listOf("https://vk.com", "https://m.vk.com", "https://vk.ru")) {
+      val header = try { manager.getCookie(host) } catch (_: Exception) { null } ?: continue
+      for (part in header.split(";")) {
+        val pair = part.trim()
+        if (!pair.startsWith("remixsid=")) continue
+        val value = pair.substringAfter("=", "").trim()
+        if (value.isNotEmpty() && !value.equals("deleted", ignoreCase = true)) return true
+      }
+    }
+    return false
+  }
+
+  /**
+   * Called from the page's JavaScript thread by the injected probe. The cookie
+   * jar is read on the UI thread with a short bounded wait so the WebView
+   * never blocks on a busy main looper.
+   */
+  private inner class PulseAuthBridge {
+    @JavascriptInterface
+    fun hasSession(): Boolean {
+      val latch = CountDownLatch(1)
+      val found = AtomicBoolean(false)
+      runOnUiThread {
+        try { found.set(vkSessionCookie()) } catch (_: Exception) { }
+        latch.countDown()
+      }
+      return try {
+        latch.await(600, TimeUnit.MILLISECONDS)
+        found.get()
+      } catch (_: InterruptedException) {
+        found.get()
+      }
     }
   }
 }

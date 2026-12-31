@@ -45,6 +45,13 @@ class PulsePlaybackService : Service() {
     private var artwork: Bitmap? = null
     private var artworkRequested = ""
     private var instance: PulsePlaybackService? = null
+    @Volatile private var lockscreenControls = true
+
+    /** Android setting: show (or hide) Pulse controls on the lock screen. */
+    fun setLockscreenControls(enabled: Boolean) {
+      lockscreenControls = enabled
+      instance?.refresh()
+    }
 
     fun update(context: Context, value: org.json.JSONObject) {
       val nextTitle = value.optString("title").take(300)
@@ -75,6 +82,7 @@ class PulsePlaybackService : Service() {
     running = true
     instance = this
     createChannel()
+    lockscreenControls = getSharedPreferences("pulse_settings", MODE_PRIVATE).getBoolean("lockscreen_controls", true)
     session = MediaSession(this, "Pulse").apply {
       setCallback(object : MediaSession.Callback() {
         override fun onPlay() = MainActivity.dispatchMediaCommand("play")
@@ -178,7 +186,7 @@ class PulsePlaybackService : Service() {
       .setContentIntent(content)
       .setDeleteIntent(close)
       .setCategory(Notification.CATEGORY_TRANSPORT)
-      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setVisibility(if (lockscreenControls) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_SECRET)
       .setShowWhen(false)
       .setOnlyAlertOnce(true)
       .setOngoing(playing)
@@ -208,7 +216,7 @@ class PulsePlaybackService : Service() {
       .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
       .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
       .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
-    artwork?.let { builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
+    if (lockscreenControls) artwork?.let { builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
     session?.setMetadata(builder.build())
     val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
     session?.setPlaybackState(PlaybackState.Builder()

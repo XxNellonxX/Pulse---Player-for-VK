@@ -19,6 +19,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 mod audio_session;
+mod tray_visualizer;
 mod bypass;
 mod desktop_security;
 mod credential_store;
@@ -198,6 +199,14 @@ pub struct Settings {
     pub visualizer_enabled: bool,
     #[serde(rename = "ambientEffects", default = "ambient_enabled")]
     pub ambient_effects: bool,
+    /// Android: show the player on the lock screen. Kept here so the choice
+    /// survives a restart with the rest of the profile settings.
+    #[serde(rename = "lockscreenControls", default = "ambient_enabled")]
+    pub lockscreen_controls: bool,
+    /// Local nickname the listener chose for the profile. Empty means the VK
+    /// account name is shown.
+    #[serde(rename = "displayName", default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
     #[serde(rename = "preferSoundCloud")]
     pub prefer_soundcloud: bool,
     #[serde(rename = "preferExplicit")]
@@ -307,6 +316,8 @@ fn defaults() -> PersistedState {
             equalizer: equalizer::EqualizerSettings::default(),
             visualizer_enabled: false,
             ambient_effects: true,
+            lockscreen_controls: true,
+            display_name: String::new(),
             prefer_soundcloud: true,
             prefer_explicit: false,
             network_bypass: false,
@@ -1822,7 +1833,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let import = MenuItem::with_id(app, "import", "Добавить аудиофайлы", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Выйти", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &play, &next, &import, &quit])?;
-    TrayIconBuilder::new()
+    TrayIconBuilder::with_id(tray_visualizer::TRAY_ID)
         .icon(app.default_window_icon().unwrap().clone())
         .tooltip("VK Player")
         .menu(&menu)
@@ -2025,6 +2036,8 @@ pub fn run() {
                 return true;
             }
             let handler: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+            tray_visualizer::set_tray_visualizer,
+            tray_visualizer::set_taskbar_progress,
             autostart::get_autostart,
             autostart::set_autostart,
             focus_window::set_focus_window_mode,

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowLeft, Bell, Check, ChevronRight, Cloud, CloudOff, Disc3, FileAudio,
   FolderOpen, History, Home, Library, ListMusic, LoaderCircle, LogIn, Mic2,
-  MoreHorizontal, Music2, Pause, Play, Plus, Radio, RefreshCw, Search,
+  MoreHorizontal, Music2, Pause, Pencil, Play, Plus, Radio, RefreshCw, Search,
   Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, UserRound, X,
 } from 'lucide-react'
 import type { AppSettings, Playlist, Track, VkStatus } from './shared/contracts'
@@ -46,6 +46,7 @@ type MobileActions = {
   onDisconnect: () => void
   onOpenActions: (track: Track) => void
   onCloseActions: () => void
+  onRename: (name: string) => void
 }
 
 export type MobilePulseProps = {
@@ -112,10 +113,35 @@ function trackSaved(track: Track, added: Set<string>) {
     || track.source === 'yandex' && track.yandex?.inLibrary === true
 }
 
-function AccountAvatar({ status, size = 'normal' }: { status: VkStatus | null; size?: 'normal' | 'large' }) {
+type MobileTrackRowProps = {
+  track: Track; context: Track[]; index: number; active: boolean; playing: boolean
+  saved: boolean; adding: boolean; showAdd: boolean
+  onPlay: (track: Track, context: Track[]) => void
+  onAdd: (track: Track) => Promise<unknown>
+  onOpenActions: (track: Track) => void
+}
+
+/** One phone-sized track row. Memoised: playback ticks change only the tiny
+ *  progress bar and the active row, so the rest of a long list stays untouched. */
+const MobileTrackRow = memo(function MobileTrackRow({ track, context, active, playing, saved, adding, showAdd, onPlay, onAdd, onOpenActions }: MobileTrackRowProps) {
+  return <div className={`mp-track ${active ? 'is-active' : ''}`}>
+    <button className="mp-track-main" onClick={() => onPlay(track, context)} aria-label={`${active && playing ? 'Пауза' : 'Слушать'} — ${track.title}, ${track.artist}`}>
+      <span className="mp-track-art"><TrackArtwork track={track} /></span>
+      <span className="mp-track-copy"><strong>{track.title}</strong><small>{track.artist}</small></span>
+      <span className="mp-track-side">
+        {active ? <span className={`mp-playing-mark ${playing ? 'is-playing' : ''}`} aria-hidden="true"><i /><i /><i /></span> : <span className="mp-track-duration">{durationLabel(track.duration)}</span>}
+      </span>
+    </button>
+    {showAdd && !saved && <button className="mp-track-add" disabled={adding} onClick={() => void onAdd(track)} aria-label={`Сохранить ${track.title}`}>{adding ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}</button>}
+    <button className="mp-track-more" onClick={() => onOpenActions(track)} aria-label={`Действия с треком ${track.title}`}><MoreHorizontal size={20} /></button>
+  </div>
+})
+
+function AccountAvatar({ status, size = 'normal', name }: { status: VkStatus | null; size?: 'normal' | 'large'; name?: string }) {
   const user = status?.user
+  const label = name?.trim() || user?.name || ''
   return <span className={`mp-avatar mp-avatar-${size}`}>
-    {user?.avatar ? <img src={user.avatar} alt="" loading="lazy" decoding="async" /> : user?.name ? user.name.slice(0, 1).toUpperCase() : <UserRound size={size === 'large' ? 28 : 18} />}
+    {user?.avatar ? <img src={user.avatar} alt="" loading="lazy" decoding="async" /> : label ? label.slice(0, 1).toUpperCase() : <UserRound size={size === 'large' ? 28 : 18} />}
   </span>
 }
 
@@ -124,16 +150,25 @@ export function MobilePulse(props: MobilePulseProps) {
     tab, page, query, searchScope, searchBusy, searchError, searchNote, searchHasMore, searchMoreBusy,
     tracks, pageTracks, playlists, selectedPlaylist, canEditSelectedPlaylist, vkStatus, connecting, syncing,
     current, playing, buffering, position, duration, addedTrackIds, addingTrackIds, visibleCount,
-    version, appIcon, mixContent, artistContent, catalogContent, settingsContent, uploadContent, actionTrack, actions,
+    version, appIcon, mixContent, artistContent, catalogContent, settingsContent, uploadContent, actionTrack, actions, settings,
   } = props
   const scrollRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const [libraryMode, setLibraryMode] = useState<'library' | 'uploaded'>('library')
   const [showAllArtists, setShowAllArtists] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
+  const [renameValue, setRenameValue] = useState('')
 
-  const connected = vkStatus?.state === 'connected'
+  // A failed background refresh must not look like a signed-out phone: the VK
+  // account is confirmed (user is known) and the cached library stays usable.
+  const connected = vkStatus?.state === 'connected' || (vkStatus?.state === 'error' && Boolean(vkStatus?.user?.id))
   const pendingLogin = connecting || vkStatus?.state === 'connecting' || vkStatus?.state === 'waiting-login'
   const userId = vkStatus?.user?.id
+  // The listener may pick any nickname for this device; it wins over the VK
+  // account name everywhere a personal greeting or profile title is shown.
+  const customName = (settings.displayName || '').trim()
+  const accountName = connected && vkStatus?.user?.name ? vkStatus.user.name : ''
+  const profileName = customName || accountName
 
   useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }) }, [page, tab])
   useEffect(() => { if (page === 'search') searchRef.current?.focus({ preventScroll: true }) }, [page])
@@ -155,51 +190,50 @@ export function MobilePulse(props: MobilePulseProps) {
     return [...unique.values()]
   }, [ownTracks])
   const playlistsCount = playlists.length
-  const localCount = tracks.filter(track => track.source === 'local').length
-  const downloadedCount = tracks.filter(track => track.source === 'vk' && track.remote?.ownerId === userId).length
+  const localCount = useMemo(() => tracks.filter(track => track.source === 'local').length, [tracks])
+  const downloadedCount = useMemo(() => tracks.filter(track => track.source === 'vk' && track.remote?.ownerId === userId).length, [tracks, userId])
 
-  const playContext = (track: Track, context: Track[]) => actions.onPlay(track, context)
-
-  const trackRow = (track: Track, context: Track[], index?: number, showAdd = false) => {
-    const active = current?.id === track.id
-    const saved = trackSaved(track, addedTrackIds)
-    const adding = addingTrackIds.has(track.id)
-    return <div className={`mp-track ${active ? 'is-active' : ''}`} key={`${track.id}-${index ?? 0}`}>
-      <button className="mp-track-main" onClick={() => playContext(track, context)} aria-label={`${active && playing ? 'Пауза' : 'Слушать'} — ${track.title}, ${track.artist}`}>
-        <span className="mp-track-art"><TrackArtwork track={track} /></span>
-        <span className="mp-track-copy"><strong>{track.title}</strong><small>{track.artist}</small></span>
-        <span className="mp-track-side">
-          {active ? <span className={`mp-playing-mark ${playing ? 'is-playing' : ''}`} aria-hidden="true"><i /><i /><i /></span> : showAdd && !saved ? <span className="mp-save-hint" aria-hidden="true"><Plus size={15} /></span> : <span className="mp-track-duration">{durationLabel(track.duration)}</span>}
-        </span>
-      </button>
-      {showAdd && !saved && <button className="mp-track-add" disabled={adding} onClick={() => void actions.onAdd(track)} aria-label={`Сохранить ${track.title}`}>{adding ? <LoaderCircle size={18} className="spin" /> : <Plus size={18} />}</button>}
-      <button className="mp-track-more" onClick={() => actions.onOpenActions(track)} aria-label={`Действия с треком ${track.title}`}><MoreHorizontal size={20} /></button>
-    </div>
-  }
+  const renderRows = (list: Track[], context: Track[], showAdd = false) => list.map((track, index) => (
+    <MobileTrackRow
+      key={`${track.id}-${index}`}
+      track={track}
+      context={context}
+      index={index}
+      active={current?.id === track.id}
+      playing={playing}
+      saved={trackSaved(track, addedTrackIds)}
+      adding={addingTrackIds.has(track.id)}
+      showAdd={showAdd}
+      onPlay={actions.onPlay}
+      onAdd={actions.onAdd}
+      onOpenActions={actions.onOpenActions}
+    />
+  ))
 
   const loginCard = (compact = false) => <section className={`mp-login-card ${compact ? 'is-compact' : ''}`}>
     <div className="mp-login-glow" aria-hidden="true" />
     <span className="mp-eyebrow"><span className="mp-live-dot" /> PULSE + VK</span>
     <h2>Вся ваша музыка<br /><em>в одном приложении.</em></h2>
     <p>Войдите один раз через VK — треки, плейлисты и исполнители сами появятся здесь. Пароль остаётся на официальной странице VK.</p>
-    <button className="mp-connect-button" disabled={pendingLogin} onClick={actions.onConnect}>
-      {pendingLogin ? <LoaderCircle size={19} className="spin" /> : <LogIn size={19} />}
-      {pendingLogin ? 'Открываем VK…' : 'Войти через VK'}
+    <button className="mp-connect-button" disabled={connecting} onClick={actions.onConnect}>
+      {connecting ? <LoaderCircle size={19} className="spin" /> : <LogIn size={19} />}
+      {connecting ? 'Открываем VK…' : pendingLogin ? 'Открыть окно VK' : 'Войти через VK'}
     </button>
+    {pendingLogin && vkStatus?.message ? <div className="mp-login-status" role="status">{vkStatus.message}</div> : null}
     <div className="mp-login-steps"><span>1. Вход в VK</span><span>2. Музыка сама появится в Pulse</span></div>
   </section>
 
-  const topHome = <header className="mp-home-head">
+  const renderTopHome = () => <header className="mp-home-head">
     <button className="mp-brand" onClick={() => actions.onTab('home')} aria-label="Pulse, на главную"><img src={appIcon} alt="" /><span><strong>PULSE</strong><small>музыка без лишнего</small></span></button>
     <div className="mp-home-head-actions">
       {connected && <button className={`mp-head-button ${syncing ? 'is-busy' : ''}`} onClick={actions.onSync} disabled={syncing} aria-label="Обновить библиотеку VK"><RefreshCw size={18} className={syncing ? 'spin' : ''} /></button>}
-      <button className="mp-head-avatar" onClick={() => actions.onTab('profile')} aria-label="Открыть профиль"><AccountAvatar status={vkStatus} /></button>
+      <button className="mp-head-avatar" onClick={() => actions.onTab('profile')} aria-label="Открыть профиль"><AccountAvatar status={vkStatus} name={customName} /></button>
     </div>
   </header>
 
-  const homeScreen = <>
-    {topHome}
-    <div className="mp-home-greeting"><span>{new Date().getHours() < 12 ? 'Доброе утро' : new Date().getHours() < 18 ? 'Добрый день' : 'Добрый вечер'}</span><h1>{connected && vkStatus?.user?.name ? vkStatus.user.name.split(' ')[0] : 'Ваш Pulse'}</h1></div>
+  const renderHomeScreen = () => <>
+    {renderTopHome()}
+    <div className="mp-home-greeting"><span>{new Date().getHours() < 12 ? 'Доброе утро' : new Date().getHours() < 18 ? 'Добрый день' : 'Добрый вечер'}</span><h1>{customName ? customName.split(' ')[0] : connected && vkStatus?.user?.name ? vkStatus.user.name.split(' ')[0] : 'Ваш Pulse'}</h1></div>
     {!connected ? loginCard() : <div className="mp-sync-strip">
       <span className="mp-sync-icon"><Check size={16} /></span><div><strong>VK подключён</strong><small>{syncing ? 'Обновляем библиотеку…' : `${ownTracks.length.toLocaleString('ru-RU')} треков · ${playlistsCount} плейлистов`}</small></div><button onClick={actions.onSync} disabled={syncing} aria-label="Синхронизировать VK"><RefreshCw size={17} className={syncing ? 'spin' : ''} /></button>
     </div>}
@@ -221,7 +255,7 @@ export function MobilePulse(props: MobilePulseProps) {
     </section>
     {recentTracks.length > 0 && <section className="mp-section">
       <div className="mp-section-head"><div><span className="mp-section-kicker">ИЗ ВАШЕЙ МУЗЫКИ</span><h2>Недавно добавленные</h2></div><button className="mp-link-button" onClick={() => actions.onTab('library')}>Все <ChevronRight size={16} /></button></div>
-      <div className="mp-stack-list">{recentTracks.map((track, index) => trackRow(track, recentTracks, index))}</div>
+      <div className="mp-stack-list">{renderRows(recentTracks, recentTracks)}</div>
     </section>}
     {artists.length > 0 && <section className="mp-section">
       <div className="mp-section-head"><div><span className="mp-section-kicker">ВАШИ ИСПОЛНИТЕЛИ</span><h2>Слушать снова</h2></div><button className="mp-link-button" onClick={() => setShowAllArtists(value => !value)}>{showAllArtists ? 'Свернуть' : 'Ещё'}</button></div>
@@ -232,7 +266,7 @@ export function MobilePulse(props: MobilePulseProps) {
     {ownTracks.length === 0 && connected && <section className="mp-empty-card"><span className="mp-empty-icon"><Music2 size={26} /></span><h3>Библиотека пока пустая</h3><p>Нажмите «Синхронизировать» — Pulse подтянет музыку и плейлисты из вашего VK.</p><button className="mp-secondary-button" onClick={actions.onSync} disabled={syncing}><RefreshCw size={17} className={syncing ? 'spin' : ''} /> Синхронизировать</button></section>}
   </>
 
-  const searchScreen = <>
+  const renderSearchScreen = () => <>
     <header className="mp-screen-head"><span className="mp-eyebrow">НАЙДИТЕ СВОЙ ЗВУК</span><h1>Поиск</h1></header>
     <div className="mp-search-box"><Search size={20} /><input ref={searchRef} id="global-search" value={query} onChange={event => actions.onSearch(event.target.value)} placeholder="Трек, исполнитель или альбом" autoComplete="off" enterKeyHint="search" />{query && <button onClick={() => actions.onSearch('')} aria-label="Очистить поиск"><X size={17} /></button>}</div>
     <div className="mp-scope-row">{scopeLabels.map(scope => <button key={scope.id} className={searchScope === scope.id ? 'active' : ''} onClick={() => actions.onScope(scope.id)}>{scope.label}</button>)}</div>
@@ -241,19 +275,19 @@ export function MobilePulse(props: MobilePulseProps) {
       <div className="mp-search-suggestions"><button onClick={() => actions.onScope('soundcloud')}><span className="suggest-sc"><Cloud size={18} /></span><span><strong>SoundCloud</strong><small>Инди, ремиксы и независимые артисты</small></span><ChevronRight size={17} /></button><button onClick={() => actions.onScope('yandex')}><span className="suggest-ya"><Music2 size={18} /></span><span><strong>Яндекс Музыка</strong><small>Треки и быстрый поиск без ожидания</small></span><ChevronRight size={17} /></button><button onClick={() => actions.onScope('mine')}><span className="suggest-my"><Library size={18} /></span><span><strong>Моя музыка</strong><small>Только то, что уже сохранено в Pulse</small></span><ChevronRight size={17} /></button></div>
     </section> : <section className="mp-section mp-search-results">
       <div className="mp-search-status" role="status">{searchBusy ? <><LoaderCircle size={15} className="spin" /> Ищем подходящие треки…</> : searchError ? <><CloudOff size={15} /><span>{searchError}</span><button onClick={actions.onRetrySearch}>Повторить</button></> : <><span>{pageTracks.length} результатов</span><small>{searchNote}</small></>}</div>
-      {visibleTracks.length > 0 ? <div className="mp-stack-list">{visibleTracks.map((track, index) => trackRow(track, pageTracks, index, true))}</div> : !searchBusy && <div className="mp-empty-inline"><Search size={24} /><strong>Пока ничего не нашлось</strong><span>Проверьте запрос или попробуйте другой источник.</span></div>}
+      {visibleTracks.length > 0 ? <div className="mp-stack-list">{renderRows(visibleTracks, pageTracks, true)}</div> : !searchBusy && <div className="mp-empty-inline"><Search size={24} /><strong>Пока ничего не нашлось</strong><span>Проверьте запрос или попробуйте другой источник.</span></div>}
       {pageTracks.length > visibleCount && <button className="mp-secondary-button mp-wide-button" onClick={actions.onShowMore}>Показать ещё · {pageTracks.length - visibleCount}</button>}
       {searchHasMore && <button className="mp-secondary-button mp-wide-button" disabled={searchMoreBusy} onClick={actions.onLoadMoreSearch}>{searchMoreBusy ? <LoaderCircle size={17} className="spin" /> : <Plus size={17} />} Показать ещё из источника</button>}
     </section>}
   </>
 
-  const libraryScreen = <>
+  const renderLibraryScreen = () => <>
     <header className="mp-screen-head mp-library-head"><div><span className="mp-eyebrow">ВАША КОЛЛЕКЦИЯ</span><h1>Библиотека</h1></div><button className="mp-round-button" onClick={actions.onNewPlaylist} aria-label="Создать плейлист"><Plus size={21} /></button></header>
-    <div className="mp-segment"><button className={libraryMode === 'library' ? 'active' : ''} onClick={() => setLibraryMode('library')}>Библиотека</button><button className={libraryMode === 'uploaded' ? 'active' : ''} onClick={() => setLibraryMode('uploaded')}>Загружено</button></div>
+    <div className="mp-segment" style={{ '--mp-seg': libraryMode === 'uploaded' ? 1 : 0 } as CSSProperties}><button className={libraryMode === 'library' ? 'active' : ''} onClick={() => setLibraryMode('library')}>Библиотека</button><button className={libraryMode === 'uploaded' ? 'active' : ''} onClick={() => setLibraryMode('uploaded')}>Загружено</button></div>
     <button className="mp-library-search" onClick={() => actions.onOpenSearch('mine')}><Search size={19} /><span>Поиск в библиотеке</span></button>
     <section className="mp-section">
       <div className="mp-section-head"><div><span className="mp-section-kicker">{libraryMode === 'uploaded' ? 'ВАШИ ФАЙЛЫ' : 'В ВАШЕЙ МУЗЫКЕ'}</span><h2>{libraryMode === 'uploaded' ? 'Загруженные треки' : 'Мои треки'} <em>{(libraryMode === 'uploaded' ? uploadedTracks.length : pageTracks.length).toLocaleString('ru-RU')}</em></h2></div>{libraryMode === 'library' && <button className="mp-round-button is-small" onClick={() => actions.onOpenSearch('mine')} aria-label="Искать в библиотеке"><Search size={18} /></button>}</div>
-      {visibleTracks.length > 0 ? <div className="mp-stack-list">{visibleTracks.map((track, index) => trackRow(track, libraryMode === 'uploaded' ? uploadedTracks : pageTracks, index))}</div> : <div className="mp-empty-inline"><span className="mp-empty-icon"><Music2 size={24} /></span><strong>{libraryMode === 'uploaded' ? 'Здесь пока нет загруженных треков' : 'Библиотека пока пустая'}</strong><span>{connected ? 'Обновите библиотеку или добавьте первый трек через поиск.' : 'Войдите через VK — музыка и плейлисты появятся автоматически.'}</span>{!connected && <button className="mp-connect-button is-small" onClick={actions.onConnect}><LogIn size={17} /> Войти через VK</button>}</div>}
+      {visibleTracks.length > 0 ? <div className="mp-stack-list">{renderRows(visibleTracks, libraryMode === 'uploaded' ? uploadedTracks : pageTracks)}</div> : <div className="mp-empty-inline"><span className="mp-empty-icon"><Music2 size={24} /></span><strong>{libraryMode === 'uploaded' ? 'Здесь пока нет загруженных треков' : 'Библиотека пока пустая'}</strong><span>{connected ? 'Обновите библиотеку или добавьте первый трек через поиск.' : 'Войдите через VK — музыка и плейлисты появятся автоматически.'}</span>{!connected && <button className="mp-connect-button is-small" onClick={actions.onConnect}><LogIn size={17} /> Войти через VK</button>}</div>}
       {((libraryMode === 'uploaded' ? uploadedTracks.length : pageTracks.length) > visibleCount) && <button className="mp-secondary-button mp-wide-button" onClick={actions.onShowMore}>Показать ещё</button>}
     </section>
     <section className="mp-section"><div className="mp-section-head"><div><span className="mp-section-kicker">ЕЩЁ</span><h2>Быстрые разделы</h2></div></div>
@@ -270,7 +304,7 @@ export function MobilePulse(props: MobilePulseProps) {
     </section>
   </>
 
-  const playlistsScreen = <>
+  const renderPlaylistsScreen = () => <>
     <header className="mp-detail-head"><button className="mp-back" onClick={actions.onBack} aria-label="Назад"><ArrowLeft size={22} /></button><div><span className="mp-eyebrow">КОЛЛЕКЦИИ</span><h1>Плейлисты</h1></div><button className="mp-round-button is-small" onClick={actions.onNewPlaylist} aria-label="Новый плейлист"><Plus size={20} /></button></header>
     {selectedPlaylist ? <>
       <section className="mp-playlist-hero">
@@ -278,25 +312,25 @@ export function MobilePulse(props: MobilePulseProps) {
         <div><span className="mp-eyebrow">{selectedPlaylist.remote ? 'ПЛЕЙЛИСТ VK' : 'ВАШ ПЛЕЙЛИСТ'}</span><h2>{selectedPlaylist.title}</h2><p>{selectedPlaylist.trackIds.length} треков{selectedPlaylist.description ? ` · ${selectedPlaylist.description}` : ''}</p></div>
         <div className="mp-playlist-actions"><button className="mp-hero-play" disabled={!pageTracks.length} onClick={() => pageTracks[0] && actions.onPlay(pageTracks[0], pageTracks)}><Play size={18} fill="currentColor" /> Слушать</button>{canEditSelectedPlaylist && <><button className="mp-circle-action" onClick={actions.onEditPlaylist} aria-label="Редактировать плейлист"><Settings size={19} /></button><button className="mp-circle-action is-danger" onClick={actions.onDeletePlaylist} aria-label="Удалить плейлист"><Trash2 size={19} /></button></>}</div>
       </section>
-      {pageTracks.length ? <section className="mp-section"><div className="mp-stack-list">{pageTracks.slice(0, visibleCount).map((track, index) => trackRow(track, pageTracks, index))}</div>{pageTracks.length > visibleCount && <button className="mp-secondary-button mp-wide-button" onClick={actions.onShowMore}>Показать ещё</button>}</section> : <div className="mp-empty-inline"><span className="mp-empty-icon"><ListMusic size={25} /></span><strong>{selectedPlaylist.contentUnavailable ? 'VK ограничил доступ к плейлисту' : 'Плейлист пока пуст'}</strong><span>{selectedPlaylist.contentUnavailable ? 'Название и обложка сохранены. Содержимое временно недоступно.' : 'Добавьте треки из библиотеки через меню трека.'}</span></div>}
+      {pageTracks.length ? <section className="mp-section"><div className="mp-stack-list">{renderRows(pageTracks.slice(0, visibleCount), pageTracks)}</div>{pageTracks.length > visibleCount && <button className="mp-secondary-button mp-wide-button" onClick={actions.onShowMore}>Показать ещё</button>}</section> : <div className="mp-empty-inline"><span className="mp-empty-icon"><ListMusic size={25} /></span><strong>{selectedPlaylist.contentUnavailable ? 'VK ограничил доступ к плейлисту' : 'Плейлист пока пуст'}</strong><span>{selectedPlaylist.contentUnavailable ? 'Название и обложка сохранены. Содержимое временно недоступно.' : 'Добавьте треки из библиотеки через меню трека.'}</span></div>}
     </> : playlists.length ? <div className="mp-playlist-list">{playlists.map((playlist, index) => <button className="mp-playlist-row" key={playlist.id} onClick={() => actions.onOpenPlaylist(playlist.id)}>
       <span className={`mp-playlist-thumb pl-${index % 4}`}>{playlist.artwork ? <img src={playlist.artwork} alt="" loading="lazy" decoding="async" /> : <ListMusic size={24} />}</span><span className="mp-playlist-copy"><strong>{playlist.title}</strong><small>{playlist.remote ? 'VK' : 'Pulse'} · {playlist.contentUnavailable ? 'содержимое недоступно' : `${playlist.trackIds.length} треков`}</small></span><ChevronRight size={19} />
     </button>)}</div> : <div className="mp-empty-inline"><span className="mp-empty-icon"><ListMusic size={27} /></span><strong>Соберите первый плейлист</strong><span>Любимые треки под настроение — в пару нажатий.</span><button className="mp-connect-button is-small" onClick={actions.onNewPlaylist}><Plus size={18} /> Создать плейлист</button></div>}
   </>
 
-  const simpleTrackScreen = (title: string, emptyTitle: string) => <>
+  const renderSimpleTrackScreen = (title: string, emptyTitle: string) => <>
     <header className="mp-detail-head"><button className="mp-back" onClick={actions.onBack} aria-label="Назад"><ArrowLeft size={22} /></button><div><span className="mp-eyebrow">PULSE</span><h1>{title}</h1></div></header>
-    {pageTracks.length ? <section className="mp-section"><div className="mp-stack-list">{pageTracks.slice(0, visibleCount).map((track, index) => trackRow(track, pageTracks, index))}</div>{pageTracks.length > visibleCount && <button className="mp-secondary-button mp-wide-button" onClick={actions.onShowMore}>Показать ещё</button>}</section> : <div className="mp-empty-inline"><span className="mp-empty-icon"><FileAudio size={26} /></span><strong>{emptyTitle}</strong><span>{title === 'Локальные файлы' ? 'Добавьте MP3 — файлы останутся на устройстве.' : 'Здесь появятся треки, которые вы слушали.'}</span></div>}
+    {pageTracks.length ? <section className="mp-section"><div className="mp-stack-list">{renderRows(pageTracks.slice(0, visibleCount), pageTracks)}</div>{pageTracks.length > visibleCount && <button className="mp-secondary-button mp-wide-button" onClick={actions.onShowMore}>Показать ещё</button>}</section> : <div className="mp-empty-inline"><span className="mp-empty-icon"><FileAudio size={26} /></span><strong>{emptyTitle}</strong><span>{title === 'Локальные файлы' ? 'Добавьте MP3 — файлы останутся на устройстве.' : 'Здесь появятся треки, которые вы слушали.'}</span></div>}
   </>
 
-  const detailScreen = <>
+  const renderDetailScreen = () => <>
     <header className="mp-detail-head"><button className="mp-back" onClick={actions.onBack} aria-label="Назад"><ArrowLeft size={22} /></button><div><span className="mp-eyebrow">PULSE</span><h1>{pageLabels[page] || 'Раздел'}</h1></div></header>
     <div className={`mp-embed mp-embed-${page}`}>
       {page === 'settings' ? settingsContent : page === 'upload' ? uploadContent : page === 'catalog' ? catalogContent : artistContent}
     </div>
   </>
 
-  const mixScreen = <>
+  const renderMixScreen = () => <>
     <header className="mp-screen-head mp-mix-head"><span className="mp-eyebrow"><Sparkles size={14} /> PULSE MIX</span><h1>Миксы</h1><p>Подберите звучание под момент — Pulse соберёт его из вашей музыки и находок.</p></header>
     <section className="mp-mix-hero is-compact"><div className="mp-mix-hero-orbit orbit-a" aria-hidden="true" /><div className="mp-mix-hero-orbit orbit-b" aria-hidden="true" /><span className="mp-eyebrow">ДИНАМИЧЕСКАЯ ПОДБОРКА</span><h2>Ваш микс уже готов</h2><p>Настройте энергию, знакомость и новизну ниже. Начните с любой точки.</p></section>
     <div className="mp-embed mp-embed-mix">{mixContent}</div>
@@ -304,8 +338,8 @@ export function MobilePulse(props: MobilePulseProps) {
 
   const settingsButton = (icon: ReactNode, title: string, note: string, onClick: () => void, tone = '') => <button className={`mp-profile-row ${tone}`} onClick={onClick}><span className="mp-profile-row-icon">{icon}</span><span className="mp-profile-row-copy"><strong>{title}</strong><small>{note}</small></span><ChevronRight size={19} /></button>
 
-  const profileScreen = <>
-    <header className="mp-profile-head"><span className="mp-eyebrow">АККАУНТ</span><div className="mp-profile-id"><AccountAvatar status={vkStatus} size="large" /><div><h1>{connected && vkStatus?.user?.name ? vkStatus.user.name : 'Гостевой режим'}</h1><p>{connected ? 'VK подключён · музыка синхронизируется' : 'Войдите через VK, чтобы открыть музыку'}</p></div></div></header>
+  const renderProfileScreen = () => <>
+    <header className="mp-profile-head"><span className="mp-eyebrow">АККАУНТ</span><div className="mp-profile-id"><AccountAvatar status={vkStatus} size="large" name={customName} /><div><div className="mp-profile-name-row"><h1>{profileName || 'Гостевой режим'}</h1><button className="mp-rename-button" onClick={() => { setRenameValue(customName || accountName); setRenameOpen(true) }} aria-label="Изменить имя" title="Изменить имя"><Pencil size={14} /></button></div><p>{connected ? 'VK подключён · музыка синхронизируется' : 'Войдите через VK, чтобы открыть музыку'}</p></div></div></header>
     {!connected ? loginCard(true) : <section className="mp-account-card">
       <div className="mp-account-status"><span className="mp-sync-icon"><Check size={17} /></span><div><strong>Синхронизация VK</strong><small>{vkStatus.lastSyncAt ? `Обновлено ${new Date(vkStatus.lastSyncAt).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Ещё не обновлялась'}</small></div></div>
       <div className="mp-account-stats"><span><strong>{ownTracks.length.toLocaleString('ru-RU')}</strong><small>треков</small></span><span><strong>{playlistsCount}</strong><small>плейлистов</small></span><span><strong>{downloadedCount}</strong><small>загружено</small></span></div>
@@ -332,17 +366,25 @@ export function MobilePulse(props: MobilePulseProps) {
   </>
 
   let screen: ReactNode
-  if (page === 'mix') screen = mixScreen
-  else if (page === 'search') screen = searchScreen
-  else if (page === 'playlists') screen = playlistsScreen
-  else if (page === 'history') screen = simpleTrackScreen('История', 'История пока пустая')
-  else if (page === 'local') screen = simpleTrackScreen('Локальные файлы', 'Локальных файлов пока нет')
-  else if (page === 'settings' || page === 'upload' || page === 'artist' || page === 'updates' || page === 'snippets' || page === 'catalog') screen = detailScreen
-  else if (tab === 'home') screen = homeScreen
-  else if (tab === 'profile') screen = profileScreen
-  else if (tab === 'search') screen = searchScreen
-  else screen = libraryScreen
+  if (page === 'mix') screen = renderMixScreen()
+  else if (page === 'search') screen = renderSearchScreen()
+  else if (page === 'playlists') screen = renderPlaylistsScreen()
+  else if (page === 'history') screen = renderSimpleTrackScreen('История', 'История пока пустая')
+  else if (page === 'local') screen = renderSimpleTrackScreen('Локальные файлы', 'Локальных файлов пока нет')
+  else if (page === 'settings' || page === 'upload' || page === 'artist' || page === 'updates' || page === 'snippets' || page === 'catalog') screen = renderDetailScreen()
+  else if (tab === 'home') screen = renderHomeScreen()
+  else if (tab === 'profile') screen = renderProfileScreen()
+  else if (tab === 'search') screen = renderSearchScreen()
+  else screen = renderLibraryScreen()
 
+  const tabOrder: MobileTab[] = ['home', 'search', 'mix', 'library', 'profile']
+  const screenDepth = page === 'playlists' ? (selectedPlaylist ? 2 : 1) : ['settings', 'upload', 'artist', 'updates', 'snippets', 'catalog', 'history', 'local'].includes(page) ? 1 : 0
+  const navKey = tab + ':' + page + ':' + (selectedPlaylist?.id || '')
+  const lastNav = useRef({ key: navKey, depth: screenDepth, tabIndex: tabOrder.indexOf(tab) })
+  const navClass = lastNav.current.key === navKey ? '' : screenDepth !== lastNav.current.depth
+    ? (screenDepth > lastNav.current.depth ? 'is-forward' : 'is-back')
+    : (tabOrder.indexOf(tab) !== lastNav.current.tabIndex ? (tabOrder.indexOf(tab) > lastNav.current.tabIndex ? 'is-tab-next' : 'is-tab-prev') : 'is-swap')
+  useEffect(() => { lastNav.current = { key: navKey, depth: screenDepth, tabIndex: tabOrder.indexOf(tab) } }, [navKey])
   const progress = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0
   const tabIndex = Math.max(0, (['home', 'search', 'mix', 'library', 'profile'] as MobileTab[]).indexOf(tab))
   const tabbar = <nav className="mp-tabbar" style={{ '--mp-tab': tabIndex } as CSSProperties} aria-label="Основная навигация">
@@ -355,7 +397,7 @@ export function MobilePulse(props: MobilePulseProps) {
   </nav>
 
   return <div className="mp-shell">
-    <div className="mp-scroll" ref={scrollRef}><div key={`${page}:${tab}:${selectedPlaylist?.id || ''}`} className="mp-screen-transition">{screen}</div></div>
+    <div className="mp-scroll" ref={scrollRef}><div key={`${page}:${tab}:${selectedPlaylist?.id || ''}`} className={`mp-screen-transition ${navClass}`}>{screen}</div></div>
     {current && <div className="mp-dock">
       <div className="mp-mini-player">
         <button className="mp-mini-main" onClick={actions.onOpenScene} aria-label={`Открыть плеер: ${current.title}`}>
@@ -382,6 +424,22 @@ export function MobilePulse(props: MobilePulseProps) {
           <button onClick={() => { actions.onArtist(actionTrack.artist, actionTrack.artistRefs?.[0]); actions.onCloseActions() }}><span><Mic2 size={19} /></span>К исполнителю</button>
           {!trackSaved(actionTrack, addedTrackIds) && <button onClick={() => { void actions.onAdd(actionTrack); actions.onCloseActions() }}><span><Plus size={19} /></span>Сохранить в мою музыку</button>}
         </div>
+      </section>
+    </>}
+    {renameOpen && <>
+      <button className="mp-sheet-backdrop" onClick={() => setRenameOpen(false)} aria-label="Закрыть переименование" />
+      <section className="mp-action-sheet mp-rename-sheet" role="dialog" aria-modal="true" aria-label="Как вас называть">
+        <div className="mp-sheet-handle" aria-hidden="true" />
+        <span className="mp-eyebrow">ПРОФИЛЬ</span>
+        <h2>Как вас называть?</h2>
+        <p>Имя показывается в приветствии и профиле и сохраняется на этом устройстве.</p>
+        <form onSubmit={event => { event.preventDefault(); actions.onRename(renameValue); setRenameOpen(false) }}>
+          <input className="mp-rename-input" value={renameValue} onChange={event => setRenameValue(event.target.value)} maxLength={48} placeholder={accountName || 'Ваше имя'} autoFocus enterKeyHint="done" aria-label="Новое имя" />
+          <div className="mp-rename-actions">
+            <button type="submit" className="mp-primary-button">Сохранить</button>
+            {customName && <button type="button" className="mp-text-button" onClick={() => { actions.onRename(''); setRenameOpen(false) }}>Сбросить имя</button>}
+          </div>
+        </form>
       </section>
     </>}
   </div>

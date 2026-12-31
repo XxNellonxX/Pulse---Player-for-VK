@@ -97,3 +97,15 @@ pub(crate) fn open_desktop_vk_audio(window: &WebviewWindow) {
     #[cfg(not(target_os = "android"))]
     let _ = window;
 }
+
+/// Android only: a page requested with the desktop user agent asked for
+/// credentials (expired session after a restore or in the manual VK Music
+/// window). Returns the same window to the phone sign-in form: the default
+/// mobile user agent and VK's mobile login page, keeping the cookies.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn open_mobile_login(window: &WebviewWindow) {
+    #[cfg(target_os = "android")]
+    android(window, "openMobileLogin");
+    #[cfg(not(target_os = "android"))]
+    let _ = window;
+}

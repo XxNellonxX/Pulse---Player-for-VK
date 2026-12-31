@@ -27,16 +27,34 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
 }
 
-export function normalizeSpectrum(values: number[] | null | undefined, channels: number): Float32Array {
+// Scratch buffer for one frame of cleaned bands. normalizeSpectrum runs on
+// every animation frame of several visualizers, so the hot path reuses it
+// instead of allocating arrays that the garbage collector has to chase.
+const cleanBands = new Float32Array(48)
+
+export function normalizeSpectrum(values: number[] | null | undefined, channels: number, target?: Float32Array): Float32Array {
   const count = Math.max(1, Math.floor(channels))
-  const out = new Float32Array(count)
-  if (!values?.length) return out
-  const clean = values.slice(0, 48).map(value => Number.isFinite(value) && value > 0 ? Math.min(1, value) : 0)
-  if (!clean.some(value => value > .001)) return out
+  const out = target && target.length === count ? target : new Float32Array(count)
+  if (!values?.length) {
+    if (target) out.fill(0)
+    return out
+  }
+  const source = Math.min(48, values.length)
+  let audible = false
+  for (let index = 0; index < source; index++) {
+    const raw = values[index]
+    const value = Number.isFinite(raw) && raw > 0 ? Math.min(1, raw) : 0
+    cleanBands[index] = value
+    if (value > .001) audible = true
+  }
+  if (!audible) {
+    out.fill(0)
+    return out
+  }
   for (let index = 0; index < count; index++) {
-    const position = count === 1 ? 0 : index / (count - 1) * (clean.length - 1)
-    const from = Math.floor(position), to = Math.min(clean.length - 1, from + 1), mix = position - from
-    const value = clean[from] * (1 - mix) + clean[to] * mix
+    const position = count === 1 ? 0 : index / (count - 1) * (source - 1)
+    const from = Math.floor(position), to = Math.min(source - 1, from + 1), mix = position - from
+    const value = cleanBands[from] * (1 - mix) + cleanBands[to] * mix
     // Gentle perceptual compression keeps quiet harmonic bands visible while
     // preserving the dynamic difference between a kick and a full drop.
     out[index] = clamp01(Math.pow(value, .72))

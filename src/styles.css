@@ -30,7 +30,7 @@
 .main-content{flex:1;min-width:0;display:flex;flex-direction:column}.topbar{height:68px;flex:none;display:flex;align-items:center;gap:18px;padding:0 30px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 90%,transparent)}
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .topbar { background: rgba(10, NaN, -11, NaN); }
+  .topbar { background: rgba(var(--bg-rgb), 0.9); }
 }
 /* @legacy-fallback-end */
 

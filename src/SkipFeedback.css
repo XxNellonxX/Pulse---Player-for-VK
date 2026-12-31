@@ -31,7 +31,7 @@
 .skip-feedback form { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 3px 4px 3px 10px; border: 1px solid var(--line); border-radius: 11px; background: color-mix(in srgb,var(--bg) 48%,transparent); }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .skip-feedback form { background: rgba(10, NaN, -11, NaN); }
+  .skip-feedback form { background: rgba(var(--bg-rgb), 0.48); }
 }
 /* @legacy-fallback-end */
 

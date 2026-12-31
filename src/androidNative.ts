@@ -16,6 +16,7 @@ declare global {
       updatePlayback(payload: string): void
       shareText(text: string, title: string): void
       getInsets?(): string
+      setLockscreenControls?(enabled: boolean): void
     }
     __pulseNativeMedia?: (command: AndroidMediaCommand, positionMs?: number) => void
     __pulseAndroidBack?: () => boolean
@@ -83,6 +84,12 @@ export function initAndroidBridge() {
   window.__pulseNativeMedia = (command, positionMs = 0) => {
     window.dispatchEvent(new CustomEvent('pulse-android-media', { detail: { command, positionMs } }))
   }
+}
+
+/** Android: show or hide the player controls on the lock screen. */
+export function applyAndroidLockscreen(enabled: boolean) {
+  if (!isPulseAndroid() || !window.PulseAndroid?.setLockscreenControls) return
+  try { window.PulseAndroid.setLockscreenControls(enabled) } catch { /* Native controls are optional in browser previews. */ }
 }
 
 export function shareTextAndroid(text: string, title: string) {

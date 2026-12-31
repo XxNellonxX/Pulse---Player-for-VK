@@ -10,7 +10,7 @@
 }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .pulse-scene { --scene-panel-ink: var(--text); background: linear-gradient(135deg, rgba(10, NaN, -11, NaN), rgba(10, NaN, -11, NaN)),
+  .pulse-scene { --scene-panel-ink: var(--text); background: linear-gradient(135deg, rgba(var(--bg-rgb), 0.57), rgba(var(--bg-rgb), 0.34)),
     radial-gradient(ellipse at 15% 12%, rgba(var(--accent-rgb), 0.1), transparent 38%); }
 }
 /* @legacy-fallback-end */
@@ -115,7 +115,7 @@
 }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .scene-panel { border: 1px solid rgba(var(--text-rgb), 0.15); background: linear-gradient(140deg, rgba(var(--panel-rgb), 0.5), rgba(10, NaN, -11, NaN)); }
+  .scene-panel { border: 1px solid rgba(var(--text-rgb), 0.15); background: linear-gradient(140deg, rgba(var(--panel-rgb), 0.5), rgba(var(--bg-rgb), 0.25)); }
 }
 /* @legacy-fallback-end */
 
@@ -161,18 +161,6 @@
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
   .scene-playing.is-playing { border-color: rgba(var(--accent-rgb), 0.27); background: linear-gradient(115deg, rgba(var(--accent-rgb), 0.13), rgba(var(--panel-2-rgb), 0.58)); box-shadow: 0 9px 28px rgba(var(--accent-rgb), 0.09), inset 0 1px #ffffff14; }
-}
-/* @legacy-fallback-end */
-
-
-.scene-live-bars { display: inline-flex; align-items: center; gap: 2px; height: 14px; }
-.scene-live-bars > i { display: block; width: 2px; height: calc(3px + var(--beat, 0) * 10px); border-radius: 99px; background: var(--accent); opacity: .48; transform: scaleY(calc(.75 + var(--level, 0) * .38)); }
-.scene-live-bars > i:nth-child(2) { height: calc(4px + var(--beat, 0) * 6px + var(--level, 0) * 4px); opacity: .8; }
-.scene-live-bars > i:nth-child(3) { height: calc(3px + var(--beat, 0) * 8px); opacity: .62; }
-.scene-playing.is-playing .scene-live-bars > i { box-shadow: 0 0 calc(2px + var(--beat, 0) * 5px) color-mix(in srgb, var(--accent) 58%, transparent); opacity: .95; }
-/* @legacy-fallback-start */
-@supports not (color: color-mix(in srgb, #fff, #000)) {
-  .scene-playing.is-playing .scene-live-bars > i { box-shadow: 0 0 calc(2px + var(--beat, 0) * 5px) rgba(var(--accent-rgb), 0.58); }
 }
 /* @legacy-fallback-end */
 
@@ -240,7 +228,6 @@
 
 .scene-orbit-one { inset: 3%; }
 .scene-orbit-two { inset: -8%; border-style: dashed; opacity: .42; animation: scene-spin 44s linear infinite; }
-.pulse-visualizer.rings.scene-rings { position: absolute; inset: -19%; z-index: 2; width: auto; height: auto; opacity: .96; }
 .scene-track-copy { min-width: 0; max-width: 620px; }
 .scene-track-copy .eyebrow { margin: 0 0 5px; color: var(--scene-panel-ink); letter-spacing: .12em; opacity: .74; }
 .scene-track-copy h1 { margin: 0; font-family: var(--font-display); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text); font-size: clamp(25px, 3.15vw, 44px); font-weight: 560; line-height: 1.06; letter-spacing: -.045em; }
@@ -253,14 +240,6 @@
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
   .scene-transport .scene-play { box-shadow: 0 14px 38px rgba(var(--accent-rgb), 0.3); }
-}
-/* @legacy-fallback-end */
-
-
-.scene-transport .scene-play::after { position: absolute; inset: -5px; z-index: -1; border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent); border-radius: inherit; opacity: calc(var(--beat, 0) * .62); transform: scale(calc(.93 + var(--beat, 0) * .18)); content: ''; pointer-events: none; }
-/* @legacy-fallback-start */
-@supports not (color: color-mix(in srgb, #fff, #000)) {
-  .scene-transport .scene-play::after { border: 1px solid rgba(var(--accent-rgb), 0.42); }
 }
 /* @legacy-fallback-end */
 
@@ -363,3 +342,142 @@
   .pulse-scene, .scene-panel, .scene-atmos-dust, .scene-atmos-sweep, .scene-aura > *, .scene-orbit-two { animation: none !important; }
   .scene-art, .scene-close, .scene-share { transition: none; }
 }
+
+/* ==========================================================================
+   Pulse for Android — phone scene budget.
+   The scene keeps the living aura around the cover, the translucent glass and
+   the colour light of the stage. What it drops on Android is the cost: every
+   full-screen backdrop blur, the blurred drifting copy of the artwork and the
+   per-beat filters that forced a repaint of huge layers sixty times a second.
+   The same mood is painted once with static gradients that the GPU caches.
+   ========================================================================== */
+/* Two classes deliberately outrank the older :root[data-platform] scene
+   background in MobilePulse.css, so the phone gets the opaque painted stage
+   instead of a 92% veil through which the previous page could ghost. */
+html[data-platform="android"] .pulse-scene.pulse-scene {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  background:
+    radial-gradient(120% 58% at 22% 6%, color-mix(in srgb, var(--scene-a, var(--accent)) 26%, transparent), transparent 64%),
+    radial-gradient(96% 48% at 88% 98%, color-mix(in srgb, var(--scene-b, var(--accent)) 22%, transparent), transparent 68%),
+    linear-gradient(180deg, var(--bg), color-mix(in srgb, var(--bg) 88%, #000));
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  html[data-platform="android"] .pulse-scene.pulse-scene { background: radial-gradient(120% 58% at 22% 6%, rgba(var(--accent-rgb), 0.26), transparent 64%),
+    radial-gradient(96% 48% at 88% 98%, rgba(var(--accent-rgb), 0.22), transparent 68%),
+    linear-gradient(180deg, var(--bg), var(--bg)); }
+}
+/* @legacy-fallback-end */
+
+
+html[data-platform="android"] .scene-panel,
+html[data-platform="android"] .pulse-scene.is-lyrics .scene-panel {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+
+/* Static atmosphere: soft light that is rasterised once and never animated. */
+html[data-platform="android"] .pulse-scene .scene-atmos-glow { filter: none; opacity: .52; transform: none; transition: none; }
+html[data-platform="android"] .pulse-scene .scene-atmos-rings { opacity: .16; transform: translate(-50%, -50%); }
+html[data-platform="android"] .pulse-scene .scene-atmos-sweep { opacity: .24; transform: translate(-50%, -50%) rotate(28deg); }
+html[data-platform="android"] .pulse-scene .scene-atmos-dust { animation: none; opacity: .3; }
+html[data-platform="android"] .pulse-scene .scene-aura { display: none; }
+
+/* A round bloom behind the canvas aura. On phones the desktop blur is off, so
+   the square box would show its corners; a pure radial glow that reaches
+   transparent before the element edge stays soft at any size. */
+html[data-platform="android"] .pulse-scene .scene-art-aura {
+  filter: none; transform: none; inset: -6%; border-radius: 50%; opacity: .6;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--scene-a, var(--accent)) 62%, transparent) 0%, color-mix(in srgb, var(--scene-b, var(--accent)) 30%, transparent) 48%, transparent 100%);
+}
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  html[data-platform="android"] .pulse-scene .scene-art-aura { background: radial-gradient(closest-side, rgba(var(--accent-rgb), 0.62) 0%, rgba(var(--accent-rgb), 0.3) 48%, transparent 100%); }
+}
+/* @legacy-fallback-end */
+
+
+html[data-platform="android"] .pulse-scene[data-wow="true"] .scene-aura { filter: none; }
+html[data-platform="android"] .pulse-scene[data-wow="true"] .scene-art { transform: none; }
+/* The aura bleeds a few pixels below the cover; reserve that space above the
+   title so the glow never crosses the track copy. */
+html[data-platform="android"] .pulse-scene .scene-art-wrap { margin-bottom: 22px; }
+
+/* Lyrics mode on a phone: the stage folds into a compact player so the text
+   card sits completely above the fixed dock. The living aura keeps orbiting
+   the miniature cover. */
+@media (max-width: 700px) {
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-main {
+    grid-template-columns: 84px minmax(0, 1fr); column-gap: 18px; row-gap: 8px;
+    align-items: center; justify-items: stretch; text-align: left;
+  }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-art-wrap {
+    grid-column: 1; grid-row: 1; justify-self: start; align-self: center;
+    width: 84px; height: 84px; margin: 0;
+  }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-art {
+    width: 100%; height: 100%; border-radius: 21px;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, .48), 0 0 0 1px rgba(255, 255, 255, .08);
+  }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-track-copy {
+    grid-column: 2; grid-row: 1; min-width: 0; padding: 0; text-align: left; align-self: center;
+  }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-track-copy h1 {
+    font-size: clamp(20px, 5.6vw, 26px); line-height: 1.1; letter-spacing: -.035em;
+  }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-artist { margin-top: 4px; font-size: 12px; }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-transport {
+    grid-column: 1 / -1; grid-row: 2; margin: 4px 0 2px; padding: 0 4px; gap: 8px;
+  }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-transport > button { width: 40px; height: 40px; }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-transport .scene-play { width: 52px; height: 52px; }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-main > .buffered-progress {
+    grid-column: 1 / -1; grid-row: 3; margin: 0; width: 100%;
+  }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-side { margin-top: 10px; gap: 8px; }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-lyrics-scroll {
+    height: clamp(140px, calc(100vh - 500px), 360px);
+    height: clamp(140px, calc(100dvh - 500px), 360px);
+  }
+}
+@media (max-width: 700px) and (max-height: 700px) {
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-art-wrap { width: 68px; height: 68px; }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-transport .scene-play { width: 46px; height: 46px; }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-lyrics-hint { display: none; }
+  html[data-platform="android"] .pulse-scene.is-lyrics .scene-lyrics-scroll { height: clamp(128px, 26dvh, 190px); }
+}
+
+/* Lyrics: the karaoke fill and the active line glow stay, the per-beat
+   drop-shadow and the drifting plain-text lines are frozen. */
+html[data-platform="android"] .pulse-scene .scene-lyrics::before,
+html[data-platform="android"] .pulse-scene[data-wow="true"] .scene-lyrics::before { opacity: .34; transition: none; }
+html[data-platform="android"] .pulse-scene .scene-lyrics::after { display: none; }
+html[data-platform="android"] .pulse-scene .scene-lyrics-scroll p.is-active .lyric-line-text { filter: none; }
+html[data-platform="android"] .pulse-scene[data-wow="true"][data-lyrics-synced="false"] .scene-lyrics-scroll p { opacity: .62; transform: none; }
+html[data-platform="android"] .pulse-scene[data-wow="true"][data-lyrics-synced="false"] .scene-lyrics-scroll p:nth-child(3n + 2) { opacity: .54; }
+
+/* The dock "Текст" button is a toggle: its pressed look matches the accent. */
+.scene-mobile-dock > button.is-active { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+/* @legacy-fallback-start */
+@supports not (color: color-mix(in srgb, #fff, #000)) {
+  .scene-mobile-dock > button.is-active { background: rgba(var(--accent-rgb), 0.13); }
+}
+/* @legacy-fallback-end */
+
+
+/* ==========================================================================
+   Living aura around the cover (PulseAura.tsx).
+   A single canvas sits behind the artwork and paints the only live-sound
+   visual of the scene: flowing ribbons that follow the silhouette of the
+   cover, two orbiting streams of light and a few drifting sparks. Layers are
+   drawn additively on a transparent canvas, so the cover itself stays crisp.
+   ========================================================================== */
+.scene-aura-canvas { position: absolute; left: -20%; top: -20%; z-index: 2; width: 140%; height: 140%; display: block; pointer-events: none; }
+
+@media (max-width: 700px) {
+  /* On phones the cover leaves a soft margin inside its square so the aura
+     has room to breathe around it; the artwork keeps its own radius. */
+  html .pulse-scene[data-wow="true"] .scene-art-wrap .scene-art.scene-art { width: 84%; height: 84%; }
+  /* The dock carries two actions now: "Текст" and "Очередь" share it evenly. */
+  html .pulse-scene .scene-mobile-dock { grid-template-columns: 1fr 1fr; }
+}
+

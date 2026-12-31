@@ -78,7 +78,7 @@
 .mix-view .mix-modes { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; padding: 5px; border: 1px solid var(--line-soft); border-radius: 19px; background: color-mix(in srgb,var(--bg) 38%,transparent); }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .mix-view .mix-modes { background: rgba(10, NaN, -11, NaN); }
+  .mix-view .mix-modes { background: rgba(var(--bg-rgb), 0.38); }
 }
 /* @legacy-fallback-end */
 
@@ -116,7 +116,7 @@
 .mix-taste-filters { gap: 3px; padding: 3px; border-radius: 11px; background: color-mix(in srgb,var(--bg) 45%,transparent); }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .mix-taste-filters { background: rgba(10, NaN, -11, NaN); }
+  .mix-taste-filters { background: rgba(var(--bg-rgb), 0.45); }
 }
 /* @legacy-fallback-end */
 
@@ -296,7 +296,7 @@
 .pulse-scene { background: linear-gradient(135deg,color-mix(in srgb,var(--bg) 48%,transparent),color-mix(in srgb,var(--bg) 27%,transparent)); }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
-  .pulse-scene { background: linear-gradient(135deg,rgba(10, NaN, -11, NaN),rgba(10, NaN, -11, NaN)); }
+  .pulse-scene { background: linear-gradient(135deg,rgba(var(--bg-rgb), 0.48),rgba(var(--bg-rgb), 0.27)); }
 }
 /* @legacy-fallback-end */
 
