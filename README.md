@@ -5,15 +5,21 @@
 и 17 темами. Windows использует системный WebView2, macOS — WKWebView,
 Android — системный WebView.
 
-**[Pulse 1.0.5 для Windows и Android опубликован](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v1.0.5).**
+**[Pulse 1.0.6 для Windows опубликован](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v1.0.6).**
 
-- [Windows x64 — установщик EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.5/VK.Player_1.0.5_x64-setup.exe).
-- [Android arm64 — APK](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.5/VK.Player_1.0.5_aarch64.apk).
-- [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.5](docs/releases/1.0.5.md).
+- [Windows x64 — установщик EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.6/VK.Player_1.0.6_x64-setup.exe).
+- [Android arm64 — APK 1.0.5](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.5/VK.Player_1.0.5_aarch64.apk) (пакет 1.0.6 для Android не выпускался).
+- [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.6](docs/releases/1.0.6.md).
 
 Для обновления завершите Pulse и установите новую версию поверх предыдущей.
 Идентификатор приложения и папки данных остаются прежними. Библиотека и
 настройки сохраняются, сессия VK действует, пока её принимает VK.
+
+**В 1.0.6 (Windows):** нижняя панель плеера выровнена — транспорт и
+полоса перемотки с временем стоят точно по центру панели, а пять кнопок
+транспорта равномерно распределены по ширине полосы (крайние — над её
+концами, Play — точно посередине). [Описание 1.0.6](docs/releases/1.0.6.md)
+и [отчёт о проверке](docs/release-1.0.6-verification.md).
 
 **В 1.0.5:** новая вкладка «Вайб» — капсулы момента, сезонные и
 энергетические подборки из вашей библиотеки, закрепление капсул и поиск

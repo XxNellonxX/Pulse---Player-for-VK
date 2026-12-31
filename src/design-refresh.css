@@ -492,7 +492,7 @@ body { letter-spacing: -.006em; }
   padding: 0 16px; gap: 14px; border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); border-radius: 23px;
   background: linear-gradient(135deg, color-mix(in srgb, var(--panel) 80%, transparent), color-mix(in srgb, var(--panel-2) 64%, transparent));
   box-shadow: 0 24px 58px #00000050, inset 0 1px #ffffff18; backdrop-filter: blur(30px) saturate(1.28);
-  grid-template-columns: minmax(148px, 1fr) minmax(286px, 1.65fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(286px, 1.72fr) minmax(max-content, 1fr);
 }
 /* @legacy-fallback-start */
 @supports not (color: color-mix(in srgb, #fff, #000)) {
@@ -513,6 +513,12 @@ body { letter-spacing: -.006em; }
 .now-meta .artist-link:hover { color: var(--accent-fg, var(--accent)); text-decoration: none; }
 .player-controls { gap: 4px; }
 .transport { gap: 7px; }
+/* The transport row spans the seek rail: the five buttons share the free space
+   evenly, so the play button stays on the bar axis and the outer buttons sit
+   above the ends of the track. */
+@media (min-width: 901px) {
+  :root[data-palette] .player-bar .transport { justify-content: space-between; padding-inline: 42px; }
+}
 .player-button { width: 32px; height: 32px; border: 0; border-radius: 50%; transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-fast) ease; }
 .player-button:hover { border: 0; background: color-mix(in srgb, var(--text) 8%, transparent); transform: none; }
 /* @legacy-fallback-start */
@@ -994,7 +1000,7 @@ body:has(.volume-slider) .volume-control:hover .volume-slider { border-color: co
 
 @media (max-width: 1000px) {
   :root { --sidebar: 204px; }
-  :root[data-palette] .player-bar { grid-template-columns: minmax(132px, 1fr) minmax(272px, 1.6fr) auto; gap: 10px; padding-inline: 12px; }
+  :root[data-palette] .player-bar { grid-template-columns: minmax(0, 1fr) minmax(272px, 1.72fr) minmax(max-content, 1fr); gap: 10px; padding-inline: 12px; }
   .queue-button > span { display: none; }
   .now-cover-button, .now-cover { width: 50px; height: 50px; }
   .now-cover-button { border-radius: 13px; }
