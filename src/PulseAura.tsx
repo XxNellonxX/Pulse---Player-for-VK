@@ -7,6 +7,8 @@ type Props = {
   /** Two light colours of the current cover palette: the aura is painted from them. */
   toneA: string
   toneB: string
+  /** Real artwork URL when the track has one: the aura samples its colours. */
+  artwork?: string
   className?: string
 }
 
@@ -69,17 +71,17 @@ const contourRadius = (cos: number, sin: number, half: number, corner: number) =
 const roomAt = (sin: number) => .72 + .28 * (.5 + .5 * sin)
 
 /**
- * Pulse aura — the only live-sound visual of the player scene.
+ * Pulse aura — живой звук вокруг иконки трека.
  *
- * The cover is wrapped in a living halo painted on one canvas. Everything is
- * built from the artwork's own palette: three soft clouds of cover colour drift
- * around the icon, a wide airy veil and a brighter aurora ribbon hug its real
- * silhouette and swell with measured spectrum lobes, on every detected beat a
- * rounded-square ripple leaves the cover, sparks burst out of its edge and two
- * streaks of light glide along the ribbon. Silence settles into a calm glow and
- * a paused scene parks the frame loop on a perfectly still picture.
+ * Вместо полосок и колец обложку обнимает жидкий свет, собранный из её
+ * собственной палитры: несколько слоёв мягкого тела света с текучим
+ * органичным краем, по которому скользят ленты северного сияния с
+ * кометами-головами; на каждом измеренном бите свет наливается и
+ * выдыхает волну, а с края срываются искры. Громкость низа раздувает
+ * нижнюю кромку, верхи мерцают сверху. В тишине и на паузе кадровый
+ * цикл паркуется на спокойной статичной картинке.
  */
-export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }: Props) {
+export function PulseAura({ getSpectrum, active, toneA, toneB, artwork, className = '' }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const spectrum = useRef(getSpectrum)
   const playing = useRef(active)
@@ -101,15 +103,15 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
     const reduceQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
     const reduced = () => Boolean(reduceQuery?.matches) || root.classList.contains('reduced-motion')
 
-    const POINTS = phone ? 48 : 72
+    const POINTS = phone ? 52 : 84
     const BANDS = 24
-    const STREAMS = phone ? 10 : 14
-    const MOTES = phone ? 6 : 10
+    const SILK_STEPS = phone ? 14 : 18
+    const MOTES = phone ? 7 : 11
     const EMBERS = phone ? 12 : 20
     const RIPPLES = 4
 
-    const colA = vivid(parseColor(toneA, FALLBACK_A), 1.32)
-    const colB = vivid(parseColor(toneB, FALLBACK_B), 1.32)
+    let colA = vivid(parseColor(toneA, FALLBACK_A), 1.32)
+    let colB = vivid(parseColor(toneB, FALLBACK_B), 1.32)
 
     const cosT = new Float32Array(POINTS), sinT = new Float32Array(POINTS), room = new Float32Array(POINTS)
     for (let index = 0; index < POINTS; index++) {
@@ -123,7 +125,7 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
     // Geometry is measured only on resize; the hot loop reads these numbers.
     let cssW = 0, cssH = 0, dpr = 1, cx = 0, cy = 0, half = 0, corner = 0
     const baseR = new Float32Array(POINTS)
-    const rA = new Float32Array(POINTS), rB = new Float32Array(POINTS), rR = new Float32Array(POINTS)
+    const rBody = new Float32Array(POINTS), rOuter = new Float32Array(POINTS), rCore = new Float32Array(POINTS), rRing = new Float32Array(POINTS)
     let gradA: CanvasGradient | null = null, gradB: CanvasGradient | null = null, gradC: CanvasGradient | null = null
     let spriteHot: HTMLCanvasElement | null = null, spriteA: HTMLCanvasElement | null = null, spriteB: HTMLCanvasElement | null = null
     let cloudA: HTMLCanvasElement | null = null, cloudB: HTMLCanvasElement | null = null
@@ -159,11 +161,15 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
       sctx.fillRect(0, 0, side, side)
       return sprite
     }
-    spriteHot = makeGlow(mix(colB, WHITE, .35), .72)
-    spriteA = makeGlow(colA, .5)
-    spriteB = makeGlow(colB, .5)
-    cloudA = makeCloud(colA)
-    cloudB = makeCloud(colB)
+    const buildSprites = () => {
+      spriteHot = makeGlow(mix(colB, WHITE, .35), .72)
+      spriteA = makeGlow(colA, .5)
+      spriteB = makeGlow(colB, .5)
+      cloudA = makeCloud(colA)
+      cloudB = makeCloud(colB)
+    }
+    buildSprites()
+    node.dataset.tones = 'palette'
 
     // Soft clouds: orbit angle offsets, angular speeds, relative size and weight.
     const CLOUD_AT = [.5, 2.45, 4.6], CLOUD_SPIN = [.19, -.15, .11], CLOUD_SIZE = [1.05, .95, .8], CLOUD_WEIGHT = [1, .9, .8]
@@ -246,8 +252,8 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
 
     const draw = () => {
       if (cssW <= 0 || half <= 0) return
-      const ribbonA = gradA, ribbonB = gradB, ribbonC = gradC
-      if (!ribbonA || !ribbonB || !ribbonC) return
+      const lightA = gradA, lightB = gradB, lightC = gradC
+      if (!lightA || !lightB || !lightC) return
       // Clear the whole backing store in device pixels: with a fractional DPR
       // a CSS-sized clearRect can leave a half-pixel sliver that additive
       // layers would keep piling light onto.
@@ -267,109 +273,133 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
         soft[index] = (energy[before] + energy[index] * 2 + energy[after]) * .25
       }
 
+      let bass = 0
+      for (let index = 0; index < 6; index++) bass += energy[index]
+      bass /= 6
+
       const pulse = Math.min(1, beat)
-      const bright = .72 + .28 * Math.min(1, level * 1.9)
-      const swell = half * pulse * .03
+      const liveLight = Math.min(1, level * 1.6)
+      const bright = .62 + .38 * liveLight
+      const swell = half * pulse * .055
+      const breath = .40 + .60 * Math.min(1, level * 1.3)
 
       // 1. Bloom — soft clouds of the cover's own colour circling the icon.
       for (let index = 0; index < 3; index++) {
         const angle = phase * CLOUD_SPIN[index] + CLOUD_AT[index]
         const c = Math.cos(angle), s = Math.sin(angle)
-        const reach = contourRadius(c, s, half, corner) + half * .12
+        const reach = contourRadius(c, s, half, corner) + half * .10
         const sprite = index === 2 ? cloudB : cloudA
         if (!sprite) continue
-        const size = half * CLOUD_SIZE[index] * (1.85 + .5 * level + .35 * pulse)
-        ctx.globalAlpha = Math.min(1, (.14 + .18 * level + .15 * pulse) * CLOUD_WEIGHT[index])
+        const size = half * CLOUD_SIZE[index] * (1.8 + .5 * level + .4 * pulse)
+        ctx.globalAlpha = Math.min(1, (.13 + .18 * level + .16 * pulse) * CLOUD_WEIGHT[index])
         ctx.drawImage(sprite, cx + c * reach - size / 2, cy + s * reach - size / 2, size, size)
       }
+      // 1b. Sub bloom — the bottom edge breathes with the bass.
+      const subSprite = cloudB || cloudA
+      if (subSprite) {
+        const size = half * (1.9 + .7 * bass + .5 * pulse)
+        ctx.globalAlpha = Math.min(1, .06 + .3 * bass + .22 * pulse)
+        ctx.drawImage(subSprite, cx - size / 2, cy + half * .82 - size / 2, size, size)
+      }
 
-      // 2. Ripples — a rounded-square shockwave leaves the cover on every beat.
+      // 2. Beat ripples — an organic ring of air leaves the cover on every kick.
       for (let k = 0; k < RIPPLES; k++) {
         const age = ripAge[k]
         if (age >= 1) continue
         const ease = 1 - Math.pow(1 - age, 3)
         const fade = ripPower[k] * Math.pow(1 - age, 2)
-        const grow = 1 + ease * .23
-        for (let index = 0; index < POINTS; index++) rR[index] = baseR[index] * grow + half * (.02 + .04 * ease)
-        trace(rR)
-        ctx.strokeStyle = ribbonC
-        ctx.globalAlpha = .08 * fade
-        ctx.lineWidth = Math.max(2, half * .05 * (1 - age * .5))
+        const grow = 1 + ease * .30
+        for (let index = 0; index < POINTS; index++) {
+          const t = index / POINTS
+          rRing[index] = baseR[index] * grow + half * (.03 + .05 * ease) + half * ease * .04 * Math.sin(TAU * 3 * t + age * 6 + k * 1.7)
+        }
+        trace(rRing)
+        ctx.strokeStyle = lightC
+        ctx.globalAlpha = .055 * fade
+        ctx.lineWidth = Math.max(3, half * .11 * (1 - age * .35))
         ctx.stroke()
-        ctx.globalAlpha = .5 * fade
-        ctx.lineWidth = Math.max(.8, half * .010 * (1 - age * .6))
+        ctx.globalAlpha = .30 * fade
+        ctx.lineWidth = Math.max(.8, half * .011 * (1 - age * .5))
         ctx.stroke()
       }
 
-      const turnA = phase * .012
-      const turnB = -phase * .017
-      const wave = phase * 1.15
+      // 3. Liquid body — свет, который выливается из-под обложки.
+      const turnA = phase * .016, turnB = -phase * .021
+      const w2 = phase * .42, w3 = -phase * .58, w4 = phase * .50, w5 = -phase * .36
       for (let index = 0; index < POINTS; index++) {
         const t = index / POINTS
         const rt = room[index]
         const lobeA = energyAt(t + turnA)
         const lobeB = energyAt(t + turnB)
-        rA[index] = baseR[index] + half * rt * (.030 + .105 * lobeA + .030 * pulse) + half * .006 * Math.sin(TAU * 2 * t + wave) + swell
-        rB[index] = baseR[index] + half * rt * (.085 + .15 * lobeB + .038 * pulse) + half * .009 * Math.sin(TAU * 3 * t - wave * .8 + 1.3) + swell * 1.25
+        const h1 = .48 * Math.sin(TAU * 2 * t + w2) + .30 * Math.sin(TAU * 3 * t + w3 + .8) + .18 * Math.sin(TAU * 4 * t + w4 + 2.1) + .10 * Math.sin(TAU * 5 * t + w5)
+        const h2 = .44 * Math.sin(TAU * 2 * t - w2 * .8 + 1.4) + .32 * Math.sin(TAU * 3 * t - w3 * 1.1 + .3) + .18 * Math.sin(TAU * 4 * t - w4 * .9 + 3.1)
+        rBody[index] = baseR[index] + half * rt * (.045 + .155 * lobeA + .115 * h1 * breath + .05 * pulse) + swell
+        rOuter[index] = baseR[index] + half * rt * (.075 + .175 * lobeB + .13 * h2 * breath + .065 * pulse) + swell * 1.25
+        rCore[index] = baseR[index] + (rBody[index] - baseR[index]) * .50
       }
 
-      // 3. Veil — wide, airy outer curtain riding the highs.
-      trace(rB)
-      ctx.strokeStyle = ribbonB
-      ctx.globalAlpha = .026 + .028 * pulse
-      ctx.lineWidth = Math.max(4, half * .26)
-      ctx.stroke()
-      ctx.globalAlpha = (.038 + .034 * pulse) * bright
-      ctx.lineWidth = Math.max(2, half * .125)
-      ctx.stroke()
-      ctx.globalAlpha = (.075 + .06 * pulse) * bright
-      ctx.lineWidth = Math.max(1.2, half * .042)
-      ctx.stroke()
-      ctx.globalAlpha = .12 + .10 * pulse
-      ctx.lineWidth = Math.max(.7, half * .007)
+      // Outer veil of light: wide, dim, feather edge.
+      trace(rOuter)
+      ctx.fillStyle = lightB
+      ctx.globalAlpha = (.042 + .045 * pulse) * bright
+      ctx.fill()
+      ctx.globalAlpha = (.024 + .028 * pulse) * bright
+      ctx.lineWidth = Math.max(3, half * .16)
       ctx.stroke()
 
-      // 4. Aurora — the primary ribbon that hugs the silhouette of the cover.
-      trace(rA)
-      ctx.strokeStyle = ribbonA
-      ctx.globalAlpha = .034 + .04 * pulse
-      ctx.lineWidth = Math.max(3, half * .22)
+      // Body: the living liquid that hugs the cover.
+      trace(rBody)
+      ctx.fillStyle = lightA
+      ctx.globalAlpha = (.066 + .062 * pulse) * bright
+      ctx.fill()
+
+      // Core: denser light right beside the cover.
+      trace(rCore)
+      ctx.fillStyle = lightC
+      ctx.globalAlpha = (.075 + .07 * pulse) * bright
+      ctx.fill()
+
+      // Liquid skin: one crisp glint over a softer warm pass.
+      trace(rBody)
+      ctx.strokeStyle = lightC
+      ctx.globalAlpha = (.20 + .22 * pulse) * bright
+      ctx.lineWidth = Math.max(.9, half * .010)
       ctx.stroke()
-      ctx.globalAlpha = (.058 + .05 * pulse) * bright
-      ctx.lineWidth = Math.max(2, half * .10)
-      ctx.stroke()
-      ctx.globalAlpha = (.13 + .10 * pulse) * bright
-      ctx.lineWidth = Math.max(1.5, half * .036)
-      ctx.stroke()
-      ctx.globalAlpha = .46 + .26 * pulse
-      ctx.lineWidth = Math.max(.85, half * .009)
+      ctx.globalAlpha = (.075 + .075 * pulse) * bright
+      ctx.lineWidth = Math.max(2, half * .045)
       ctx.stroke()
 
-      // 5. Streams — two comets of light gliding along the aurora.
-      const auraRadius = (angle: number) => {
+      // 4. Aurora silk — ленты северного сияния скользят вдоль света.
+      const radiusAt = (angle: number) => {
         const c = Math.cos(angle), s = Math.sin(angle)
-        const w = (angle + Math.PI / 2) / TAU
-        const t = w - Math.floor(w)
-        return contourRadius(c, s, half, corner) + half * roomAt(s) * (.05 + .12 * energyAt(t + turnA) + .04 * pulse) + swell + half * .012
+        let w = (angle + Math.PI / 2) / TAU
+        w -= Math.floor(w)
+        const rt = .72 + .28 * (.5 + .5 * s)
+        const lobe = energyAt(w + turnA)
+        const h1 = .48 * Math.sin(TAU * 2 * w + w2) + .30 * Math.sin(TAU * 3 * w + w3 + .8) + .18 * Math.sin(TAU * 4 * w + w4 + 2.1) + .10 * Math.sin(TAU * 5 * w + w5)
+        return contourRadius(c, s, half, corner) + half * rt * (.045 + .155 * lobe + .115 * h1 * breath + .05 * pulse) + swell
       }
-      const stream = (head: number, span: number, thickness: number, color: RGB, sprite: HTMLCanvasElement | null) => {
+      const silk = (center: number, span: number, lift: number, thickness: number, color: RGB, strength: number, sprite: HTMLCanvasElement | null) => {
+        const head = center
         const tail = head - span
-        const tailRadius = auraRadius(tail), headRadius = auraRadius(head)
-        const tx = cx + Math.cos(tail) * tailRadius, ty = cy + Math.sin(tail) * tailRadius
+        const headRadius = radiusAt(head) + half * lift
+        const tailRadius = radiusAt(tail) + half * lift
         const hx = cx + Math.cos(head) * headRadius, hy = cy + Math.sin(head) * headRadius
+        const tx = cx + Math.cos(tail) * tailRadius, ty = cy + Math.sin(tail) * tailRadius
         const trail = ctx.createLinearGradient(tx, ty, hx, hy)
         trail.addColorStop(0, ink(color, 0))
-        trail.addColorStop(.42, ink(color, .1))
-        trail.addColorStop(.76, ink(color, .52))
-        trail.addColorStop(1, ink(mix(color, WHITE, .55), 1))
+        trail.addColorStop(.45, ink(color, .12))
+        trail.addColorStop(.78, ink(color, .55))
+        trail.addColorStop(1, ink(mix(color, WHITE, .5), 1))
         ctx.beginPath()
         for (let pass = 0; pass < 2; pass++) {
-          for (let step = 0; step <= STREAMS; step++) {
-            const u = pass === 0 ? step / STREAMS : 1 - step / STREAMS
+          for (let step = 0; step <= SILK_STEPS; step++) {
+            const u = pass === 0 ? step / SILK_STEPS : 1 - step / SILK_STEPS
             const angle = tail + span * u
-            const edge = auraRadius(angle)
-            const taper = Math.pow(Math.sin(Math.PI * Math.pow(u, 2.3)), .9)
-            const width = thickness * taper * (1 + pulse * .45)
+            const travel = half * (.045 * Math.sin(TAU * 1.4 * u + phase * 1.2 + center) + .02 * Math.sin(TAU * 3.1 * u - phase * .8))
+            const edge = radiusAt(angle) + half * lift + travel
+            const taper = Math.pow(Math.sin(Math.PI * Math.pow(u, 2.1)), .85)
+            const width = thickness * taper * (1 + pulse * .55)
             const radius = pass === 0 ? edge + width : edge - width
             const px = cx + Math.cos(angle) * radius, py = cy + Math.sin(angle) * radius
             if (pass === 0 && step === 0) ctx.moveTo(px, py)
@@ -378,25 +408,26 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
         }
         ctx.closePath()
         ctx.fillStyle = trail
-        ctx.globalAlpha = .72 + .28 * pulse
+        ctx.globalAlpha = strength * (.72 + .28 * pulse)
         ctx.fill()
         if (sprite) {
-          const size = Math.max(5, half * .22 * (1 + pulse * .45))
-          ctx.globalAlpha = Math.min(1, .34 + .3 * pulse + .16 * level)
+          const size = Math.max(5, half * .2 * (1 + pulse * .5))
+          ctx.globalAlpha = Math.min(1, strength * (.30 + .3 * pulse + .18 * level))
           ctx.drawImage(sprite, hx - size / 2, hy - size / 2, size, size)
         }
       }
-      stream(phase * .42 + .65, 1.45, half * .026, mix(colB, WHITE, .25), spriteHot)
-      stream(-phase * .33 + 2.5, 1.1, half * .019, mix(colA, WHITE, .22), spriteA)
+      silk(phase * .34 + .65, 1.75, .026, half * .030, mix(colB, WHITE, .25), .9, spriteHot)
+      silk(-phase * .27 + 2.65, 1.45, .052, half * .022, mix(colA, WHITE, .22), .8, spriteA)
+      silk(phase * .21 + 4.5, 1.15, .010, half * .018, mix(colB, colA, .45), .65, spriteB)
 
-      // 6. Ambient motes — slow fireflies between the ribbons.
+      // 5. Ambient motes — slow fireflies between the ribbons.
       const dust = .25 + .5 * level + .35 * pulse
       for (let index = 0; index < MOTES; index++) {
         const angle = mAngle[index] + phase * mSpeed[index]
         const c = Math.cos(angle), s = Math.sin(angle)
-        const w = (angle + Math.PI / 2) / TAU
-        const t = w - Math.floor(w)
-        const radius = contourRadius(c, s, half, corner) + half * roomAt(s) * (.11 + mDepth[index] + .12 * energyAt(t + turnB)) + swell * .9
+        let w = (angle + Math.PI / 2) / TAU
+        w -= Math.floor(w)
+        const radius = contourRadius(c, s, half, corner) + half * roomAt(s) * (.11 + mDepth[index] + .12 * energyAt(w + turnB)) + swell * .9
         const twinkle = .45 + .55 * (.5 + .5 * Math.sin(phase * 1.4 + mPhase[index]))
         const size = Math.max(3, mSize[index] * half * (1 + .55 * pulse))
         const sprite = mTint[index] ? spriteB : spriteA
@@ -405,7 +436,7 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
         ctx.drawImage(sprite, cx + c * radius - size / 2, cy + s * radius - size / 2, size, size)
       }
 
-      // 7. Sparks — burst out of the cover edge on every measured beat.
+      // 6. Sparks — burst out of the cover edge on every measured beat.
       for (let index = 0; index < EMBERS; index++) {
         const life = eLife[index]
         if (life <= 0) continue
@@ -425,9 +456,86 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
       ctx.globalCompositeOperation = 'source-over'
     }
 
+    // Palette from the real artwork: the aura is painted with the colours the
+    // listener actually sees on the cover. Generated covers already use the
+    // title palette; photos and real album art bring their own two tones.
+    const paletteFromImage = (source: CanvasImageSource): [RGB, RGB] | null => {
+      try {
+        const side = 28
+        const probe = document.createElement('canvas')
+        probe.width = side; probe.height = side
+        const pctx = probe.getContext('2d', { willReadFrequently: true })
+        if (!pctx) return null
+        pctx.drawImage(source, 0, 0, side, side)
+        const data = pctx.getImageData(0, 0, side, side).data
+        const weight = new Float32Array(12), sumR = new Float32Array(12), sumG = new Float32Array(12), sumB = new Float32Array(12)
+        for (let index = 0; index < data.length; index += 4) {
+          const r = data[index], g = data[index + 1], b = data[index + 2]
+          const max = Math.max(r, g, b), min = Math.min(r, g, b)
+          const light = (max + min) / 510
+          const delta = max - min
+          if (delta < 18 || light < .10 || light > .92) continue
+          const sat = delta / (max + min > 255 ? 510 - max - min : max + min)
+          let hue = 0
+          if (max === r) hue = ((g - b) / delta + (g < b ? 6 : 0)) * 60
+          else if (max === g) hue = ((b - r) / delta + 2) * 60
+          else hue = ((r - g) / delta + 4) * 60
+          const bin = Math.min(11, Math.max(0, Math.floor(hue / 30)))
+          const w = sat * (.3 + light) * (.35 + max / 255)
+          weight[bin] += w; sumR[bin] += r * w; sumG[bin] += g * w; sumB[bin] += b * w
+        }
+        let first = 0
+        for (let bin = 1; bin < 12; bin++) if (weight[bin] > weight[first]) first = bin
+        if (weight[first] < 1) return null
+        let second = first
+        for (let bin = 0; bin < 12; bin++) {
+          const gap = Math.min(Math.abs(bin - first), 12 - Math.abs(bin - first))
+          if (gap >= 2 && weight[bin] > weight[second] && weight[bin] > weight[first] * .18) second = bin
+        }
+        const pick = (bin: number): RGB => [sumR[bin] / weight[bin], sumG[bin] / weight[bin], sumB[bin] / weight[bin]]
+        const lift = (color: RGB): RGB => mix(color, WHITE, .14)
+        return [lift(pick(first)), second === first ? lift(mix(pick(first), WHITE, .25)) : lift(pick(second))]
+      } catch { return null }
+    }
+
+    let sampledArtwork = ''
+    const watchArtwork = () => {
+      const host = node.closest<HTMLElement>('.scene-art-wrap, .mini-art-wrap, .widget-cover') || node.parentElement
+      const image = host ? host.querySelector<HTMLImageElement>('img') : null
+      if (!image || !artwork) return
+      const apply = () => {
+        if (sampledArtwork === artwork) return
+        const tones = paletteFromImage(image)
+        if (tones) {
+          sampledArtwork = artwork
+          colA = vivid(tones[0], 1.32); colB = vivid(tones[1], 1.32)
+          buildSprites(); rebuildGradients(); draw()
+          node.dataset.tones = 'artwork'
+          return
+        }
+        if (sampledArtwork === 'tried:' + artwork) return
+        sampledArtwork = 'tried:' + artwork
+        // Cross-origin artwork taints the probe canvas; retry once through CORS.
+        const cors = new Image()
+        cors.crossOrigin = 'anonymous'
+        cors.onload = () => {
+          if (sampledArtwork !== 'tried:' + artwork) return
+          const fromCors = paletteFromImage(cors)
+          if (!fromCors) return
+          sampledArtwork = artwork
+          colA = vivid(fromCors[0], 1.32); colB = vivid(fromCors[1], 1.32)
+          buildSprites(); rebuildGradients(); draw()
+          node.dataset.tones = 'artwork'
+        }
+        cors.src = image.currentSrc || image.src
+      }
+      if (image.complete && image.naturalWidth > 0) apply()
+      else image.addEventListener('load', apply, { once: true })
+    }
+
     const measure = () => {
-      const wrap = node.parentElement
-      const art = wrap ? wrap.querySelector<HTMLElement>('.scene-art') : null
+      const host = node.closest<HTMLElement>('.scene-art-wrap, .mini-art-wrap, .widget-cover') || node.parentElement
+      const art = host ? host.querySelector<HTMLElement>('.scene-art, .mini-art, .widget-art') : null
       const width = node.clientWidth, height = node.clientHeight
       if (!art || width <= 0 || height <= 0) return
       const ratio = Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2)
@@ -572,12 +680,13 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
     wake.current = ensureRunning
 
     measure()
+    watchArtwork()
     if (playing.current || active) ensureRunning()
 
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => measure()) : null
     observer?.observe(node)
     if (node.parentElement) observer?.observe(node.parentElement)
-    const cover = node.parentElement ? node.parentElement.querySelector('.scene-art') : null
+    const cover = node.closest<HTMLElement>('.scene-art-wrap, .mini-art-wrap, .widget-cover')?.querySelector<HTMLElement>('.scene-art, .mini-art, .widget-art')
     if (cover) observer?.observe(cover)
     const onReduce = () => { if (reduced()) { stop(); rest(); if (playing.current) watchReduced() } else if (playing.current) ensureRunning() }
     if (reduceQuery) { if ('addEventListener' in reduceQuery) reduceQuery.addEventListener('change', onReduce); else (reduceQuery as MediaQueryList & { addListener?: (cb: () => void) => void }).addListener?.(onReduce) }
@@ -591,7 +700,7 @@ export function PulseAura({ getSpectrum, active, toneA, toneB, className = '' }:
       ctx.globalCompositeOperation = 'source-over'
       ctx.clearRect(0, 0, node.width, node.height)
     }
-  }, [toneA, toneB])
+  }, [toneA, toneB, artwork])
 
   return <canvas ref={canvas} className={'scene-aura-canvas ' + className} aria-hidden="true" />
 }

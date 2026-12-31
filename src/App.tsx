@@ -3,7 +3,7 @@ import {
   Album, Check, ChevronDown, ChevronRight, Cloud, CloudOff, Download,
   FileAudio, FolderOpen, History, Keyboard, Library, ListMusic, LogIn, Menu, Mic2,
   Music2, Plus, RefreshCw, Search, Settings, ShieldCheck,
-  SlidersHorizontal, Sparkles, Trash2, Upload, X,
+  SlidersHorizontal, Sparkles, Trash2, Upload, Waves, X,
 } from 'lucide-react'
 import type { AppSettings, PersistedState, Playlist, Track, VkStatus, VkSnapshot, UploadBatchResult, ImportProgress } from './shared/contracts'
 import { applyVkSnapshot, mergeTracks, stripVkState, useLibraryState } from './state'
@@ -44,6 +44,7 @@ import { useCollectionImport } from './useCollectionImport'
 import { useTrackLanguages } from './useTrackLanguages'
 import { collectionTrackIds, sortByImportedOrder, type ImportedCollection } from './shared/collectionImports'
 import { MixView } from './MixView'
+import { VibeView } from './VibeView'
 import { PulseScrollbar } from './PulseScrollbar'
 import { PulseTitlebar } from './PulseTitlebar'
 import { AutostartSetting } from './AutostartSetting'
@@ -58,7 +59,7 @@ import { PulseScene } from './PulseScene'
 import { RangeSlider } from './RangeSlider'
 
 
-type Page = 'library' | 'playlists' | 'search' | 'history' | 'local' | 'upload' | 'settings' | 'artist' | 'updates' | 'snippets' | 'catalog' | 'mix'
+type Page = 'library' | 'playlists' | 'search' | 'history' | 'local' | 'upload' | 'settings' | 'artist' | 'updates' | 'snippets' | 'catalog' | 'mix' | 'vibe'
 type SettingsTab = 'themes' | 'appearance' | 'playback' | 'sources' | 'equalizer' | 'library' | 'account' | 'system'
 
 const navItems: Array<{ id: Page; label: string; icon: typeof Library }> = [
@@ -67,6 +68,7 @@ const navItems: Array<{ id: Page; label: string; icon: typeof Library }> = [
   { id: 'updates', label: 'Новинки артистов', icon: Sparkles }, { id: 'snippets', label: 'Сниппеты', icon: Music2 },
   { id: 'catalog', label: 'Каталог артистов', icon: Mic2 },
   { id: 'mix', label: 'Миксы', icon: Sparkles },
+  { id: 'vibe', label: 'Вайб', icon: Waves },
   { id: 'local', label: 'Локальные файлы', icon: FolderOpen }, { id: 'upload', label: 'Загрузить в VK', icon: Upload },
 ]
 const settingsItems: Array<{ id: SettingsTab; label: string; icon: typeof Settings }> = [
@@ -475,7 +477,7 @@ function App() {
       if (focusMode) { setFocusMode(null); return true }
       if (isPulseAndroid()) {
         if (page === 'playlists' && selectedPlaylist) { setSelectedPlaylist(null); return true }
-        if (['settings', 'upload', 'artist', 'updates', 'snippets', 'catalog', 'playlists', 'history', 'local'].includes(page)) { setPage(mobileTab === 'search' ? 'search' : mobileTab === 'mix' ? 'mix' : 'library'); return true }
+        if (['settings', 'upload', 'artist', 'updates', 'snippets', 'catalog', 'playlists', 'history', 'local'].includes(page)) { setPage(mobileTab === 'search' ? 'search' : mobileTab === 'mix' ? 'mix' : mobileTab === 'vibe' ? 'vibe' : 'library'); return true }
         if (mobileTab !== 'home') { setMobileTab('home'); setPage('library'); setSelectedPlaylist(null); return true }
       }
       if (navigation.back) { navigation.goBack(); return true }
@@ -699,13 +701,13 @@ function App() {
   const mobileSearchNote = searchScope === 'all' ? (vkStatus?.state === 'connected' ? 'VK и ваша библиотека' : 'Библиотека Pulse. Подключите VK для глобального поиска.') : searchScope === 'soundcloud' ? 'Результаты SoundCloud' : searchScope === 'yandex' ? 'Результаты Яндекс Музыки' : 'Совпадения из вашей библиотеки'
   const mobileSearchHasMore = searchScope === 'soundcloud' ? Boolean(soundCloudSearchCursor) : searchScope === 'yandex' ? yandexSearchHasMore : false
   const mobileSearchMoreBusy = searchScope === 'soundcloud' ? soundCloudSearchMore : searchScope === 'yandex' ? yandexSearchMore : false
-  const mobileBasePage = (tab: MobileTab): Page => tab === 'search' ? 'search' : tab === 'mix' ? 'mix' : 'library'
+  const mobileBasePage = (tab: MobileTab): Page => tab === 'search' ? 'search' : tab === 'mix' ? 'mix' : tab === 'vibe' ? 'vibe' : 'library'
   const selectMobileTab = (tab: MobileTab) => {
     setMobileTab(tab)
     setSelectedPlaylist(null)
     setInfoTrack(null)
     setMobileActionTrack(null)
-    setPage(tab === 'search' ? 'search' : tab === 'mix' ? 'mix' : 'library')
+    setPage(tab === 'search' ? 'search' : tab === 'mix' ? 'mix' : tab === 'vibe' ? 'vibe' : 'library')
   }
   const openMobilePage = (target: 'playlists' | 'history' | 'local' | 'upload' | 'updates' | 'snippets' | 'catalog') => {
     setSelectedPlaylist(null)
@@ -752,6 +754,7 @@ function App() {
   const catalogView = <MemoCatalogView route={catalogRoute} onNavigate={setCatalogRoute} onSearchVk={stableCatalogSearch} />
   const settingsView = <MemoSettingsView previewEqualizer={stablePreviewEqualizer} settings={state.settings} tab={settingsTab} onTab={setSettingsTab} equalizerError={playback.equalizerError} update={stableUpdateSettings} vkStatus={vkStatus} onConnect={stableConnectVk} onOpenVk={stableOpenVkMusic} onDisconnect={stableDisconnectVk} busy={isConnecting || isSyncing} onSync={stableSyncVk} />
   const mixView = <MemoMixView dial={dial} onDialChange={changeDial} onToggle={stablePlayToggle} addedTrackIds={addedLibraryIds} addingTrackIds={addingTrackIds} state={mixState} accountId={vkStatus?.user?.id} connected={vkStatus?.state === 'connected'} playing={playback.playing} currentId={state.currentTrackId} onPlay={stablePlayArtistTrack} onArtist={stableOpenArtist} onAdd={stableAddTrack} moods={moodProfiles} scConnected={typeof window.desktop?.searchSoundCloudTracks === 'function'} scSearch={typeof window.desktop?.searchSoundCloudTracks === 'function' ? soundCloudSearchProxy : undefined} onQueue={stableAddToQueue} onInfo={setInfoTrack} onShare={stableShareTrack} onConnect={stableConnectVk} />
+  const vibeView = <MemoVibeView state={mixState} moods={moodProfiles} playing={playback.playing} currentId={state.currentTrackId} addedTrackIds={addedLibraryIds} connected={vkStatus?.state === 'connected'} onPlay={stablePlayArtistTrack} onToggle={stablePlayToggle} onArtist={stableOpenArtist} onQueue={stableAddToQueue} onInfo={setInfoTrack} onShare={stableShareTrack} onConnect={stableConnectVk} />
   const overlays = <>
     <QueuePanel open={queueOpen} tracks={queueTracks} currentIndex={currentInQueue} playing={playback.playing} currentId={state.currentTrackId} onClose={() => setQueueOpen(false)} onPlay={track => playback.playTrack(track.id)} onRemove={removeFromQueue} onMove={moveQueue} onClear={() => setState(prev => ({ ...prev, queue: [], currentTrackId: null }))} />
     {resolvedInfoTrack && <TrackInfo key={resolvedInfoTrack.id} track={resolvedInfoTrack} sourceLabel={playback.current?.id === resolvedInfoTrack.id ? playback.sourceLabel : undefined} onSourceChanged={() => { if (playback.current?.id === resolvedInfoTrack.id) playback.reloadSource() }} onClose={() => setInfoTrack(null)} onArtist={() => openArtist(resolvedInfoTrack.artist, resolvedInfoTrack.artistRefs?.[0])} languagePending={trackLanguages.progress.active && trackLanguages.progress.currentId === resolvedInfoTrack.id} languageError={trackLanguages.errorFor(resolvedInfoTrack.id)} onShare={() => setShareTrack(resolvedInfoTrack)} onAnalyzeLanguage={() => trackLanguages.retry(resolvedInfoTrack.id)} />}
@@ -841,6 +844,7 @@ function App() {
       version={appVersion}
       appIcon={appIcon}
       mixContent={mixView}
+      vibeContent={vibeView}
       artistContent={artistView}
       catalogContent={catalogView}
       settingsContent={settingsView}
@@ -869,8 +873,8 @@ function App() {
     {mobileNav && <button className="scrim" onClick={() => setMobileNav(false)} aria-label="Закрыть меню" />}
     <main className="main-content">
       <header className="topbar"><NavigationButtons {...navigation} /><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Открыть меню"><Menu size={20} /></button><div className="topbar-search"><Search size={17} /><input id="global-search" value={query} onChange={event => { setQuery(event.target.value); if (event.target.value) { setPage('search'); setSelectedPlaylist(null) } }} placeholder="Поиск музыки" /><kbd>Ctrl K</kbd></div><div className="topbar-actions"><button className="icon-button" onClick={() => void syncVk()} disabled={isSyncing || isConnecting || !(vkStatus?.state === 'connected' || vkStatus?.mode === 'web' && vkStatus.user)} aria-label="Синхронизировать VK" title={vkStatus?.state === 'connected' ? 'Проверить библиотеку VK' : 'Сначала подключите VK'}><RefreshCw size={17} className={isSyncing ? 'spin' : ''} />{vkStatus?.syncProgress && vkStatus.syncProgress.phase !== 'complete' && <span className="sync-indicator" aria-label="Обновление VK в фоне" />}</button><button className="user-chip" onClick={() => { setPage('settings'); setSettingsTab('account') }}><span className="avatar">{vkStatus?.user?.avatar ? <img src={vkStatus.user.avatar} alt="" /> : vkStatus?.state === 'connected' ? (vkStatus.user?.name || 'V').slice(0, 1) : <CloudOff size={15} />}</span><span className="user-chip-name">{vkStatus?.state === 'connected' ? vkStatus.user?.name || 'VK' : 'Гостевой режим'}</span><ChevronDown size={15} /></button></div></header>
-      <div id="pulse-content-scroll" className="content-scroll"><div className="page-content page-content-stage"><div className={`page-backdrop ${page === 'mix' ? 'is-under-sheet' : ''}`} aria-hidden={page === 'mix'}>
-        {!['settings', 'artist', 'updates', 'snippets', 'catalog', 'mix'].includes(page) && <><div className="page-heading"><div><p className="eyebrow">{page === 'library' ? 'БИБЛИОТЕКА' : page === 'upload' ? 'VK MUSIC' : 'РАЗДЕЛ'}</p><h1>{activePageTitle}{activePlaylist?.remote && <span className="remote-badge">VK</span>}</h1><p className="page-description">{activePageDescription}</p></div><div className="heading-actions">{activePlaylist?.remote && !canEditActivePlaylist && <button className="secondary-button" onClick={openVkMusic}>Открыть в VK</button>}{page === 'playlists' && <><button className="secondary-button" onClick={newPlaylist}><Plus size={17} /> Новый плейлист</button>{selectedPlaylist && canEditActivePlaylist && <><button className="secondary-button" onClick={renameSelectedPlaylist}>Редактировать</button><button className="secondary-button danger-button" onClick={deleteSelectedPlaylist}><Trash2 size={16} /> Удалить</button></>}</>}{(page === 'library' || page === 'local') && <button className="primary-button" onClick={() => void (page === 'local' ? importFiles() : uploadFilesToVk())} disabled={isImporting || isUploading}><Upload size={17} /> {isImporting || isUploading ? 'Добавление…' : page === 'local' ? 'Добавить файлы' : 'Добавить в VK'}</button>}</div></div>
+      <div id="pulse-content-scroll" className="content-scroll"><div className="page-content page-content-stage"><div className={`page-backdrop ${page === 'mix' || page === 'vibe' ? 'is-under-sheet' : ''}`} aria-hidden={page === 'mix' || page === 'vibe'}>
+        {!['settings', 'artist', 'updates', 'snippets', 'catalog', 'mix', 'vibe'].includes(page) && <><div className="page-heading"><div><p className="eyebrow">{page === 'library' ? 'БИБЛИОТЕКА' : page === 'upload' ? 'VK MUSIC' : 'РАЗДЕЛ'}</p><h1>{activePageTitle}{activePlaylist?.remote && <span className="remote-badge">VK</span>}</h1><p className="page-description">{activePageDescription}</p></div><div className="heading-actions">{activePlaylist?.remote && !canEditActivePlaylist && <button className="secondary-button" onClick={openVkMusic}>Открыть в VK</button>}{page === 'playlists' && <><button className="secondary-button" onClick={newPlaylist}><Plus size={17} /> Новый плейлист</button>{selectedPlaylist && canEditActivePlaylist && <><button className="secondary-button" onClick={renameSelectedPlaylist}>Редактировать</button><button className="secondary-button danger-button" onClick={deleteSelectedPlaylist}><Trash2 size={16} /> Удалить</button></>}</>}{(page === 'library' || page === 'local') && <button className="primary-button" onClick={() => void (page === 'local' ? importFiles() : uploadFilesToVk())} disabled={isImporting || isUploading}><Upload size={17} /> {isImporting || isUploading ? 'Добавление…' : page === 'local' ? 'Добавить файлы' : 'Добавить в VK'}</button>}</div></div>
 
           {page === 'search' && <div className="search-tools"><div className="segmented search-scope" aria-label="Область поиска"><button className={searchScope === 'all' ? 'active' : ''} aria-pressed={searchScope === 'all'} onClick={() => setSearchScope('all')}>Вся музыка VK</button><button className={searchScope === 'mine' ? 'active' : ''} aria-pressed={searchScope === 'mine'} onClick={() => setSearchScope('mine')}>Моя музыка</button><button className={searchScope === 'soundcloud' ? 'active' : ''} aria-pressed={searchScope === 'soundcloud'} onClick={() => setSearchScope('soundcloud')}>SoundCloud</button><button className={searchScope === 'yandex' ? 'active' : ''} aria-pressed={searchScope === 'yandex'} onClick={() => setSearchScope('yandex')}>Яндекс Музыка</button></div>{query.trim() && searchScope === 'all' && <div className="search-status" role="status">{vkSearching ? <><RefreshCw size={14} className="spin" /> Ищем в VK…</> : vkSearchError ? <><CloudOff size={14} /><span>{vkSearchError}</span><button className="text-button" onClick={() => setSearchRetry(value => value + 1)}>Повторить поиск</button></> : vkStatus?.state !== 'connected' ? <span>Пока доступны совпадения из сохранённой музыки. Для глобального поиска подключите VK.</span> : <span>Результаты VK и совпадения из вашей библиотеки</span>}</div>}{query.trim() && searchScope === 'soundcloud' && <div className="search-status" role="status">{soundCloudSearching ? <><RefreshCw size={14} className="spin" /> Ищем в SoundCloud…</> : soundCloudSearchError ? <><CloudOff size={14} /><span>{soundCloudSearchError}</span><button className="text-button" onClick={() => setSearchRetry(value => value + 1)}>Повторить поиск</button></> : !window.desktop?.searchSoundCloudTracks ? <span>Поиск SoundCloud доступен только в настольной версии Pulse.</span> : <span>Результаты из SoundCloud</span>}</div>}{query.trim() && searchScope === 'yandex' && <div className="search-status" role="status">{yandexSearching ? <><RefreshCw size={14} className="spin" /> Ищем в Яндекс Музыке…</> : yandexSearchError ? <><CloudOff size={14} /><span>{yandexSearchError}</span><button className="text-button" onClick={() => setSearchRetry(value => value + 1)}>Повторить поиск</button></> : !window.desktop?.searchYandexTracks ? <span>Поиск в Яндекс Музыке доступен только в настольной версии Pulse.</span> : <span>Результаты из Яндекс Музыки. Полная версия зависит от доступа аккаунта, иначе играет 30-секундный фрагмент.</span>}</div>}</div>}
           {page === 'playlists' && !selectedPlaylist ? <PlaylistOverview playlists={state.playlists} onOpen={id => setSelectedPlaylist(id)} onCreate={newPlaylist} /> : page === 'upload' ? uploadView : page === 'search' && !query.trim() ? <SearchLanding onFocus={() => document.getElementById('global-search')?.focus()} /> : <>
@@ -882,6 +886,7 @@ function App() {
         {page === 'settings' && settingsView}
         </div>
         {page === 'mix' && mixView}
+        {page === 'vibe' && vibeView}
       </div></div>
       <PlayerBar current={playback.current} playing={playback.playing} buffering={playback.buffering} advertising={playback.advertising} position={playback.position} duration={playback.duration} buffered={playback.buffered} bufferedAhead={playback.bufferedAhead} network={playback.network} volume={state.settings.volume} queueCount={queueTracks.length} onToggle={playback.toggle} onPrevious={playback.previous} onNext={playback.next} onSeek={playback.seek} onVolume={(volume, commit) => { pendingVolume.current = volume; playback.applyVolume(volume); if (commit) { if (volumeRelease.current) clearTimeout(volumeRelease.current); volumeRelease.current = setTimeout(() => { setState(prev => ({ ...prev, settings: { ...prev.settings, volume } })) }, 90) } }} onQueue={() => setQueueOpen(true)} canShuffle={(state.queue.length ? queueTracks : state.tracks.filter(track => track.source === 'local' || track.remote?.inLibrary !== false)).some(track => canAttemptPlayback(track, state.settings))} shuffle={state.settings.shuffle} repeat={state.settings.repeat} onShuffle={playback.toggleShuffle} onRepeat={() => updateSettings({ repeat: state.settings.repeat === 'off' ? 'all' : state.settings.repeat === 'all' ? 'one' : 'off' })} onArtist={() => playback.current && openArtist(playback.current.artist, playback.current.artistRefs?.[0])} onLyrics={() => { setLyricsRequested(true); setSceneOpen(true) }} onScene={() => { setLyricsRequested(false); setSceneOpen(true) }} onFocus={() => setFocusChooserOpen(true)} visualizerEnabled={state.settings.visualizerEnabled} visualizerError={playback.visualizerError} onInfo={() => { const track = playback.current; if (track) setInfoTrack(track) }} error={playback.error} onRetry={playback.retry} onDismissError={playback.clearError} />
     </main>
@@ -1027,6 +1032,7 @@ function SettingToggle({ title, description, checked, onChange }: { title: strin
 
 const MemoSettingsView = memo(SettingsView)
 const MemoMixView = memo(MixView)
+const MemoVibeView = memo(VibeView)
 const MemoArtistView = memo(ArtistView)
 const MemoCatalogView = memo(CatalogView)
 

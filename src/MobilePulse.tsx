@@ -3,14 +3,14 @@ import {
   ArrowLeft, Bell, Check, ChevronRight, Cloud, CloudOff, Disc3, FileAudio,
   FolderOpen, History, Home, Library, ListMusic, LoaderCircle, LogIn, Mic2,
   MoreHorizontal, Music2, Pause, Pencil, Play, Plus, Radio, RefreshCw, Search,
-  Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, UserRound, X,
+  Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, UserRound, Waves, X,
 } from 'lucide-react'
 import type { AppSettings, Playlist, Track, VkStatus } from './shared/contracts'
 import type { SearchScope } from './musicSearch'
 import { TrackArtwork } from './TrackArtwork'
 import type { ArtistMusicRequest, VkArtistRef } from './shared/artists'
 
-export type MobileTab = 'home' | 'search' | 'mix' | 'library' | 'profile'
+export type MobileTab = 'home' | 'search' | 'mix' | 'vibe' | 'library' | 'profile'
 
 type MobileActions = {
   onTab: (tab: MobileTab) => void
@@ -80,6 +80,7 @@ export type MobilePulseProps = {
   version: string
   appIcon: string
   mixContent: ReactNode
+  vibeContent: ReactNode
   artistContent: ReactNode
   catalogContent: ReactNode
   settingsContent: ReactNode
@@ -150,7 +151,7 @@ export function MobilePulse(props: MobilePulseProps) {
     tab, page, query, searchScope, searchBusy, searchError, searchNote, searchHasMore, searchMoreBusy,
     tracks, pageTracks, playlists, selectedPlaylist, canEditSelectedPlaylist, vkStatus, connecting, syncing,
     current, playing, buffering, position, duration, addedTrackIds, addingTrackIds, visibleCount,
-    version, appIcon, mixContent, artistContent, catalogContent, settingsContent, uploadContent, actionTrack, actions, settings,
+    version, appIcon, mixContent, vibeContent, artistContent, catalogContent, settingsContent, uploadContent, actionTrack, actions, settings,
   } = props
   const scrollRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -300,6 +301,7 @@ export function MobilePulse(props: MobilePulseProps) {
         <button className="sc-upload" onClick={() => actions.onOpenPage('upload')}><span><Upload size={20} /></span><strong>Добавить музыку</strong><small>Файл, ссылка, импорт</small></button>
         <button className="sc-catalog" onClick={() => actions.onOpenPage('catalog')}><span><Mic2 size={20} /></span><strong>Каталог артистов</strong><small>Найти и подписаться</small></button>
         <button className="sc-mix" onClick={() => actions.onTab('mix')}><span><Sparkles size={20} /></span><strong>Pulse Mix</strong><small>Подобрать настроение</small></button>
+        <button className="sc-vibe" onClick={() => actions.onTab('vibe')}><span><Waves size={20} /></span><strong>Вайб</strong><small>Капсулы момента и похожее</small></button>
       </div>
     </section>
   </>
@@ -336,6 +338,11 @@ export function MobilePulse(props: MobilePulseProps) {
     <div className="mp-embed mp-embed-mix">{mixContent}</div>
   </>
 
+  const renderVibeScreen = () => <>
+    <header className="mp-screen-head mp-vibe-head"><span className="mp-eyebrow"><Sparkles size={14} /> PULSE VIBE</span><h1>Вайб</h1><p>Капсулы момента из вашей музыки и поиск похожего по звучанию.</p></header>
+    <div className="mp-embed mp-embed-mix mp-embed-vibe">{vibeContent}</div>
+  </>
+
   const settingsButton = (icon: ReactNode, title: string, note: string, onClick: () => void, tone = '') => <button className={`mp-profile-row ${tone}`} onClick={onClick}><span className="mp-profile-row-icon">{icon}</span><span className="mp-profile-row-copy"><strong>{title}</strong><small>{note}</small></span><ChevronRight size={19} /></button>
 
   const renderProfileScreen = () => <>
@@ -367,6 +374,7 @@ export function MobilePulse(props: MobilePulseProps) {
 
   let screen: ReactNode
   if (page === 'mix') screen = renderMixScreen()
+  else if (page === 'vibe') screen = renderVibeScreen()
   else if (page === 'search') screen = renderSearchScreen()
   else if (page === 'playlists') screen = renderPlaylistsScreen()
   else if (page === 'history') screen = renderSimpleTrackScreen('История', 'История пока пустая')
@@ -377,7 +385,7 @@ export function MobilePulse(props: MobilePulseProps) {
   else if (tab === 'search') screen = renderSearchScreen()
   else screen = renderLibraryScreen()
 
-  const tabOrder: MobileTab[] = ['home', 'search', 'mix', 'library', 'profile']
+  const tabOrder: MobileTab[] = ['home', 'search', 'mix', 'vibe', 'library', 'profile']
   const screenDepth = page === 'playlists' ? (selectedPlaylist ? 2 : 1) : ['settings', 'upload', 'artist', 'updates', 'snippets', 'catalog', 'history', 'local'].includes(page) ? 1 : 0
   const navKey = tab + ':' + page + ':' + (selectedPlaylist?.id || '')
   const lastNav = useRef({ key: navKey, depth: screenDepth, tabIndex: tabOrder.indexOf(tab) })
@@ -386,13 +394,14 @@ export function MobilePulse(props: MobilePulseProps) {
     : (tabOrder.indexOf(tab) !== lastNav.current.tabIndex ? (tabOrder.indexOf(tab) > lastNav.current.tabIndex ? 'is-tab-next' : 'is-tab-prev') : 'is-swap')
   useEffect(() => { lastNav.current = { key: navKey, depth: screenDepth, tabIndex: tabOrder.indexOf(tab) } }, [navKey])
   const progress = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0
-  const tabIndex = Math.max(0, (['home', 'search', 'mix', 'library', 'profile'] as MobileTab[]).indexOf(tab))
+  const tabIndex = Math.max(0, (['home', 'search', 'mix', 'vibe', 'library', 'profile'] as MobileTab[]).indexOf(tab))
   const tabbar = <nav className="mp-tabbar" style={{ '--mp-tab': tabIndex } as CSSProperties} aria-label="Основная навигация">
     <span className="mp-tab-indicator" aria-hidden="true" />
     <button className={tab === 'home' ? 'active' : ''} aria-current={tab === 'home' ? 'page' : undefined} onClick={() => actions.onTab('home')}><Home size={22} /><span>Главная</span></button>
     <button className={tab === 'search' ? 'active' : ''} aria-current={tab === 'search' ? 'page' : undefined} onClick={() => actions.onTab('search')}><Search size={22} /><span>Поиск</span></button>
     <button className={tab === 'mix' ? 'active' : ''} aria-current={tab === 'mix' ? 'page' : undefined} onClick={() => actions.onTab('mix')}><Disc3 size={22} /><span>Микс</span></button>
-    <button className={tab === 'library' ? 'active' : ''} aria-current={tab === 'library' ? 'page' : undefined} onClick={() => actions.onTab('library')}><Library size={22} /><span>Библиотека</span></button>
+    <button className={tab === 'vibe' ? 'active' : ''} aria-current={tab === 'vibe' ? 'page' : undefined} onClick={() => actions.onTab('vibe')}><Sparkles size={22} /><span>Вайб</span></button>
+    <button className={tab === 'library' ? 'active' : ''} aria-current={tab === 'library' ? 'page' : undefined} onClick={() => actions.onTab('library')}><Library size={22} /><span>Музыка</span></button>
     <button className={tab === 'profile' ? 'active' : ''} aria-current={tab === 'profile' ? 'page' : undefined} onClick={() => actions.onTab('profile')}><UserRound size={22} /><span>Профиль</span></button>
   </nav>
 

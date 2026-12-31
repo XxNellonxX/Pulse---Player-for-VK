@@ -5,15 +5,24 @@
 и 17 темами. Windows использует системный WebView2, macOS — WKWebView,
 Android — системный WebView.
 
-**[Pulse 1.0.4 для Windows и Android опубликован](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v1.0.4).**
+**[Pulse 1.0.5 для Windows и Android опубликован](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v1.0.5).**
 
-- [Windows x64 — установщик EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.4/VK.Player_1.0.4_x64-setup.exe).
-- [Android arm64 — APK](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.4/VK.Player_1.0.4_aarch64.apk).
-- [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.4](docs/releases/1.0.4.md).
+- [Windows x64 — установщик EXE](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.5/VK.Player_1.0.5_x64-setup.exe).
+- [Android arm64 — APK](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.5/VK.Player_1.0.5_aarch64.apk).
+- [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.5](docs/releases/1.0.5.md).
 
 Для обновления завершите Pulse и установите новую версию поверх предыдущей.
 Идентификатор приложения и папки данных остаются прежними. Библиотека и
 настройки сохраняются, сессия VK действует, пока её принимает VK.
+
+**В 1.0.5:** новая вкладка «Вайб» — капсулы момента, сезонные и
+энергетические подборки из вашей библиотеки, закрепление капсул и поиск
+похожего по звучанию по нескольким трекам-ориентирам. Живой звук
+переписан: вместо геометрических полосок и колец обложку обнимает жидкий
+свет с лентами северного сияния, искрами на бите и цветами, взятыми с
+настоящей обложки; лента под перемоткой убрана, в компактном окне и
+виджете — тот же ореол. [Описание 1.0.5](docs/releases/1.0.5.md) и
+[отчёт о проверке](docs/release-1.0.5-verification.md).
 
 **В 1.0.4:** живой звук теперь живёт только вокруг обложки — вместо полосок и
 колец иконку трека обнимает жидкий ореол в палитре обложки, который дышит
