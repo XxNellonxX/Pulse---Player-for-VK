@@ -59,6 +59,7 @@ pub struct WebSession {
     visibility_revision: u64,
     force_full: bool,
     spectrum_requested: bool,
+    desktop_audio_requested: bool,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +92,70 @@ pub fn allowed_origin(url: &url::Url) -> bool {
         && url.port_or_known_default() == Some(443)
         && url.username().is_empty()
         && url.password().is_none()
+}
+
+/// Android signs in on VK's mobile site because the desktop login document
+/// does not fit a phone WebView. Every finished load of a mobile VK page is a
+/// candidate for the hand-off to the desktop audio document the collector
+/// understands once the page reports an authenticated account.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn mobile_vk_login_page(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && matches!(
+            url.host_str(),
+            Some(
+                "m.vk.com"
+                    | "m.vk.ru"
+                    | "login.vk.com"
+                    | "login.vk.ru"
+                    | "id.vk.com"
+                    | "id.vk.ru"
+            )
+        )
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+/// Android only: asks the freshly loaded mobile VK page who is signed in and
+/// moves the window to the desktop audio page when the page reports a real
+/// account. A guest page (for example the public mobile catalogue) answers
+/// with zero and keeps the login form in front of the user.
+#[cfg(target_os = "android")]
+fn android_promote_vk_session(app: AppHandle, window: WebviewWindow, window_epoch: u64) {
+    tauri::async_runtime::spawn(async move {
+        let shared = app.state::<AppState>();
+        let pending = {
+            let session = shared.vk_web.lock().unwrap();
+            session.active && session.window_epoch == window_epoch && !session.desktop_audio_requested
+        };
+        if !pending {
+            return;
+        }
+        let script = "(()=>{try{const v=window.vk||{};return {id:Number(v.id)||0,acl:Array.isArray(v.acl)?v.acl.length:0};}catch(e){return {id:0,acl:0};}})()".to_string();
+        let Ok(value) = evaluate(&window, script).await else {
+            return;
+        };
+        let id = value.get("id").and_then(Value::as_i64).unwrap_or(0);
+        let acl = value.get("acl").and_then(Value::as_i64).unwrap_or(0);
+        if id <= 0 && acl <= 0 {
+            return;
+        }
+        let promote = {
+            let mut session = shared.vk_web.lock().unwrap();
+            if !session.active || session.window_epoch != window_epoch || session.desktop_audio_requested {
+                false
+            } else {
+                session.desktop_audio_requested = true;
+                session.stage = "syncing".into();
+                session.message = "Вход в VK выполнен. Открываем музыку…".into();
+                true
+            }
+        };
+        if promote {
+            crate::window_present::open_desktop_vk_audio(&window);
+            emit_update(&app, &shared, false);
+        }
+    });
 }
 
 fn session_path(app: &AppHandle) -> std::path::PathBuf {
@@ -483,12 +548,21 @@ async fn open_with_policy(
         session.window_policy = policy;
         session.login_window_visible = login_window_starts_visible(cfg!(target_os = "android"), policy);
         session.visibility_revision = session.visibility_revision.wrapping_add(1);
+        session.desktop_audio_requested = false;
         session.window_epoch
+    };
+    // Android phones get VK's mobile login form first: the desktop sign-in
+    // document does not fit a phone WebView. The same window then switches to
+    // the desktop audio page once the page reports a signed-in account.
+    let start_url = if cfg!(target_os = "android") && policy == WindowPolicy::LoginOnly {
+        "https://m.vk.com/login"
+    } else {
+        "https://vk.com/audio"
     };
     let builder = tauri::WebviewWindowBuilder::new(
         &app,
         LABEL,
-        tauri::WebviewUrl::External("https://vk.com/audio".parse().unwrap()),
+        tauri::WebviewUrl::External(start_url.parse().unwrap()),
     )
     .title("VK Музыка · подключение к Pulse")
     .inner_size(1280., 850.)
@@ -512,11 +586,17 @@ async fn open_with_policy(
         // macOS 14+ supports an explicit native policy for hidden WKWebViews.
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     #[cfg(target_os = "android")]
-    let builder = builder
-        .activity_name("WebviewActivity")
-        // vk.com redirects a mobile WebView to m.vk.ru, which has no webpack
-        // audio player for the collector below. Ask for the desktop page.
-        .user_agent(crate::DESKTOP_WEB_USER_AGENT);
+    let builder = {
+        let builder = builder.activity_name("WebviewActivity");
+        // The login window keeps the WebView's own mobile user agent so VK
+        // serves the phone login form. A manual "open VK Music" window asks
+        // for the desktop page the user manages the collection on.
+        if policy == WindowPolicy::Manual {
+            builder.user_agent(crate::DESKTOP_WEB_USER_AGENT)
+        } else {
+            builder
+        }
+    };
     let result = builder.on_navigation(crate::allowed_vk)
     .on_page_load(move |window, payload| {
         #[cfg(target_os = "android")]
@@ -561,6 +641,10 @@ fn page_loaded(
         PageLoadEvent::Started => navigation_started(app, window_epoch, !allowed_origin(url)),
         PageLoadEvent::Finished => {
             let shared = app.state::<AppState>();
+            #[cfg(target_os = "android")]
+            if mobile_vk_login_page(url) {
+                android_promote_vk_session(app.clone(), window.clone(), window_epoch);
+            }
             let (run, visibility) = {
                 let mut session = shared.vk_web.lock().unwrap();
                 if !session.active || session.window_epoch != window_epoch {
@@ -1558,6 +1642,27 @@ mod tests {
             "https://user@vk.com/",
         ] {
             assert!(!allowed_origin(&url.parse().unwrap()), "{url}");
+        }
+    }
+
+    #[test]
+    fn mobile_vk_login_page_matches_only_mobile_vk_hosts() {
+        for url in [
+            "https://m.vk.com/audio",
+            "https://m.vk.com/login",
+            "https://m.vk.ru/audio?from=login",
+            "https://login.vk.com/?act=login",
+            "https://id.vk.ru/auth",
+        ] {
+            assert!(mobile_vk_login_page(&url.parse().unwrap()), "{url}");
+        }
+        for url in [
+            "https://vk.com/audio",
+            "http://m.vk.com/audio",
+            "https://m.vk.com.evil.example/login",
+            "https://vk.com/login",
+        ] {
+            assert!(!mobile_vk_login_page(&url.parse().unwrap()), "{url}");
         }
     }
     #[test]

@@ -19,3 +19,10 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Rust calls these Activity methods through JNI (src-tauri/src/window_present.rs).
+# Kotlin never references them directly, so R8 would rename or remove them in
+# release builds and every call would fail with NoSuchMethodError.
+-keep class ru.vkplayer.desktop.PulseWebActivity { *; }
+-keep class ru.vkplayer.desktop.WebviewActivity { *; }
+-keep class ru.vkplayer.desktop.YandexWebviewActivity { *; }

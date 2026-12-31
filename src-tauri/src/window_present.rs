@@ -86,3 +86,14 @@ pub(crate) fn clear_login_cookies(window: &WebviewWindow) {
     #[cfg(not(target_os = "android"))]
     let _ = window;
 }
+
+/// Android signs in on VK's mobile site. Once the session exists, the same
+/// window switches to VK's desktop audio document: the Kotlin side applies the
+/// desktop user agent and loads the page, keeping the window's cookies.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn open_desktop_vk_audio(window: &WebviewWindow) {
+    #[cfg(target_os = "android")]
+    android(window, "openDesktopAudio");
+    #[cfg(not(target_os = "android"))]
+    let _ = window;
+}

@@ -17,6 +17,12 @@ import androidx.activity.OnBackPressedCallback
  * destroys the page.
  */
 abstract class PulseWebActivity : TauriActivity() {
+  companion object {
+    // Must match DESKTOP_WEB_USER_AGENT in src-tauri/src/lib.rs.
+    private const val DESKTOP_USER_AGENT =
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  }
+
   protected abstract val selfClass: Class<*>
   private var pageWebView: WebView? = null
 
@@ -89,6 +95,22 @@ abstract class PulseWebActivity : TauriActivity() {
         }
       }
       manager.flush()
+    }
+  }
+
+  /**
+   * VK sign-in runs on the mobile site, where the login form fits a phone.
+   * Once the session exists Rust calls this method through JNI: the window
+   * keeps its cookies and switches to the desktop user agent, then loads the
+   * desktop music page that the Pulse collector runs in.
+   */
+  fun openDesktopAudio() {
+    runOnUiThread {
+      val web = pageWebView ?: return@runOnUiThread
+      web.settings.userAgentString = DESKTOP_USER_AGENT
+      web.settings.useWideViewPort = true
+      web.settings.loadWithOverviewMode = true
+      web.loadUrl("https://vk.com/audio")
     }
   }
 }
