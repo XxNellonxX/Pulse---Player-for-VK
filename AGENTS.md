@@ -13,11 +13,10 @@
   outstanding, and desktop-only code must not be described as verified on
   Android.
 - Build platform packages from the same source revision and application version.
-  The user asked to ship the PC release first (Windows `.exe` in the 1.0.0 GitHub
-  Release), with Android and macOS packages following separately. Keep the
-  `/releases/latest` update check able to find the Windows installer and add
-  the macOS Apple Silicon/Intel `.dmg` and Android `.apk` assets when those
-  packages are published. Keep experimental preview releases separate and
+  The 1.0.1 GitHub Release includes the Windows `.exe` and Android arm64
+  `.apk` built from the same revision. Keep the `/releases/latest` update check
+  able to find each platform's asset and add the macOS Apple Silicon/Intel
+  `.dmg` assets when those packages are published. Keep experimental preview releases separate and
   marked as prereleases. The Android package uses the same
   `VK.Player_<version>_aarch64.apk` naming scheme and is offered by the update
   check to arm64 Android devices only.
