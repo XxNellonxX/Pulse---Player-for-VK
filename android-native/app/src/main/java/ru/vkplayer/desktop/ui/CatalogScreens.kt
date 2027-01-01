@@ -131,7 +131,15 @@ fun PulseReleaseCard(release: PulseRelease, onClick: () -> Unit, modifier: Modif
         Cover(release.artwork, 138.dp, radius = 18.dp, icon = PulseIcons.Album)
         Spacer(Modifier.height(7.dp))
         Text(release.title, style = PulseType.title.copy(fontSize = 14.sp), color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(listOfNotNull(if (release.year > 0) release.year.toString() else null, if (release.trackCount > 0) trackCountLabel(release.trackCount) else null).joinToString(" · "), style = PulseType.caption.copy(fontWeight = FontWeight.Normal), color = colors.muted, maxLines = 1)
+        // Подпись года и числа треков — без обрезки углом и с многоточием: длинный текст не «съедает»
+        // первую цифру года и не выходит за ширину плитки.
+        val caption = listOfNotNull(
+            if (release.year > 0) release.year.toString() else null,
+            if (release.trackCount > 0) trackCountLabel(release.trackCount) else null,
+        ).joinToString(" · ")
+        if (caption.isNotEmpty()) {
+            Text(caption, style = PulseType.caption.copy(fontWeight = FontWeight.Normal), color = colors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

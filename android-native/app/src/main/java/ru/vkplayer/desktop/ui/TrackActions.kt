@@ -167,9 +167,10 @@ fun TrackActionsSheet(controller: AppController, track: Track, playlistId: Strin
                 ActionRow(PulseIcons.Note, "О треке", "Название, альбом и длительность") { info = true }
                 if (track.isVk) {
                     ActionRow(
-                        icon = if (inLibrary) PulseIcons.Close else PulseIcons.Plus,
+                        icon = if (inLibrary) PulseIcons.Trash else PulseIcons.HeartOutline,
                         title = if (inLibrary) "Убрать из моей музыки VK" else "Добавить в мою музыку VK",
                         subtitle = if (inLibrary) "Трек пропадёт из библиотеки VK" else "Трек появится в разделе «Моя музыка»",
+                        tint = if (inLibrary) colors.danger else colors.accent,
                         enabled = !busy.contains(track.id) && !jobBusy,
                         onClick = {
                             if (jobBusy) return@ActionRow
@@ -186,7 +187,7 @@ fun TrackActionsSheet(controller: AppController, track: Track, playlistId: Strin
                     val playlist = playlists.firstOrNull { it.id == playlistId }
                     val editable = playlist != null && playlist.ownerId == controller.engine.accountId && !playlist.contentUnavailable
                     if (editable) {
-                        ActionRow(PulseIcons.Close, "Убрать из этого плейлиста", playlist?.title.orEmpty(), enabled = !jobBusy, onClick = {
+                        ActionRow(PulseIcons.Trash, "Убрать из этого плейлиста", playlist?.title.orEmpty(), enabled = !jobBusy, tint = colors.danger, onClick = {
                             if (jobBusy) return@ActionRow
                             jobBusy = true
                             scope.launch {
@@ -206,15 +207,16 @@ fun TrackActionsSheet(controller: AppController, track: Track, playlistId: Strin
 }
 
 @Composable
-private fun ActionRow(icon: ImageVector, title: String, subtitle: String = "", enabled: Boolean = true, onClick: () -> Unit) {
+private fun ActionRow(icon: ImageVector, title: String, subtitle: String = "", enabled: Boolean = true, tint: Color? = null, onClick: () -> Unit) {
     val colors = Pulse.colors
+    val accent = tint ?: colors.accent
     Row(
         Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(15.dp))
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.accent.copy(alpha = if (enabled) 0.13f else 0.05f)), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = if (enabled) colors.accent else colors.muted, modifier = Modifier.size(20.dp))
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = if (enabled) 0.13f else 0.05f)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = if (enabled) accent else colors.muted, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

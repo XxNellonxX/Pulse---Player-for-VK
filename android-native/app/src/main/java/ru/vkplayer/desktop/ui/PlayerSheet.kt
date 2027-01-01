@@ -244,7 +244,7 @@ fun PlayerSheet(controller: AppController, onClose: () -> Unit) {
                         Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.13f)).border(1.dp, accent.copy(alpha = 0.34f), RoundedCornerShape(50)).padding(start = 15.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(PulseIcons.Check, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+                        Icon(PulseIcons.Heart, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(7.dp))
                         Text("В моей музыке VK", style = PulseType.caption.copy(fontWeight = FontWeight.Bold), color = colors.text)
                         Spacer(Modifier.width(10.dp))
@@ -258,7 +258,7 @@ fun PlayerSheet(controller: AppController, onClose: () -> Unit) {
                         }
                     }
                 } else {
-                    PrimaryButton("Добавить в мою музыку VK", icon = PulseIcons.Plus, onClick = { scope.launch { controller.setInLibrary(t, true) } }, modifier = Modifier.fillMaxWidth())
+                    PrimaryButton("Добавить в мою музыку VK", icon = PulseIcons.HeartOutline, onClick = { scope.launch { controller.setInLibrary(t, true) } }, modifier = Modifier.fillMaxWidth())
                 }
             }
             Spacer(Modifier.height(14.dp))

@@ -235,6 +235,8 @@ fun CircleAction(
     tint: Color? = null,
     iconSize: Dp = size * 0.5f,
     contentDescription: String? = null,
+    containerColor: Color? = null,
+    borderColor: Color? = null,
 ) {
     val colors = Pulse.colors
     Box(
@@ -242,8 +244,8 @@ fun CircleAction(
             .then(if (filled) Modifier.pulseGlow(CircleShape, 0.38f, 18.dp) else Modifier)
             .size(size)
             .clip(CircleShape)
-            .background(if (filled) colors.accent else colors.surfaceHigh)
-            .border(1.dp, if (filled) Color.Transparent else colors.strokeStrong, CircleShape)
+            .background(containerColor ?: if (filled) colors.accent else colors.surfaceHigh)
+            .border(1.dp, borderColor ?: if (filled) Color.Transparent else colors.strokeStrong, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

@@ -221,10 +221,13 @@ fun SearchScreen(controller: AppController) {
                             {
                                 if (busy.contains(t.id)) CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                                 else CircleAction(
-                                    icon = if (inLib) PulseIcons.Check else PulseIcons.Plus,
+                                    icon = if (inLib) PulseIcons.Trash else PulseIcons.HeartOutline,
                                     onClick = { scope.launch { controller.setInLibrary(t, !inLib) } },
-                                    size = 36.dp, filled = inLib, iconSize = 18.dp,
-                                    contentDescription = if (inLib) "Убрать из VK" else "Добавить в VK",
+                                    size = 36.dp, filled = false, iconSize = 18.dp,
+                                    tint = if (inLib) colors.danger else colors.accent,
+                                    containerColor = if (inLib) colors.danger.copy(alpha = 0.14f) else null,
+                                    borderColor = if (inLib) colors.danger.copy(alpha = 0.36f) else null,
+                                    contentDescription = if (inLib) "Убрать из моей музыки" else "Добавить в мою музыку",
                                 )
                             }
                         } else null,
