@@ -92,10 +92,16 @@ class PlayerController(private val context: Context, private val engine: VkEngin
     fun setLibrary(tracks: List<Track>) {
         library.clear()
         for (t in tracks) library[t.id] = t
+        pruneExtras()
     }
 
     fun rememberExtra(track: Track) {
-        if (!track.inLibrary) extras[track.id] = track
+        // lookup() asks the library first, so a second copy of a library track in
+        // extras was never read. VK marks many library rows with inLibrary=false,
+        // and those duplicates used to bloat the saved state to ~8 MB (15k
+        // tracks) and stall the main thread on every persist().
+        if (track.inLibrary || library.containsKey(track.id)) return
+        extras[track.id] = track
     }
 
     fun allExtras(): Collection<Track> = extras.values
@@ -108,7 +114,7 @@ class PlayerController(private val context: Context, private val engine: VkEngin
         val needed = HashSet<String>(queue.value.size + 1)
         needed.addAll(queue.value)
         current.value?.id?.let { needed.add(it) }
-        extras.keys.retainAll(needed)
+        extras.keys.retainAll { it in needed && !library.containsKey(it) }
     }
 
     // ---- restoration -------------------------------------------------------

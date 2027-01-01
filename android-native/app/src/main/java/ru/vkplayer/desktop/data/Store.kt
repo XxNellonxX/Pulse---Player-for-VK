@@ -127,13 +127,42 @@ class Store(private val context: Context) {
         return legacyState()
     }
 
+    private val writeLock = Any()
+    private var pendingState: SavedState? = null
+    private var writerActive = false
+
+    /**
+     * Encoding the whole state (tens of thousands of queue ids) on the caller's
+     * thread took 150-250 ms and froze the UI on every slider release. The
+     * snapshot is captured here, encoded and written on the IO thread, and
+     * bursts are coalesced: while a write is running only the newest snapshot
+     * is kept for the next pass.
+     */
     fun writeState(state: SavedState) {
-        val json = stateToJson(state).toString()
-        io.execute {
+        synchronized(writeLock) {
+            pendingState = state
+            if (writerActive) return
+            writerActive = true
+        }
+        io.execute { writerLoop() }
+    }
+
+    private fun writerLoop() {
+        while (true) {
+            val state = synchronized(writeLock) {
+                val next = pendingState
+                pendingState = null
+                if (next == null) writerActive = false
+                next
+            } ?: return
             try {
+                val json = stateToJson(state).toString()
                 val tmp = File(dir, "pulse-native-state.json.tmp")
                 tmp.writeText(json)
-                tmp.renameTo(stateFile)
+                if (!tmp.renameTo(stateFile)) {
+                    stateFile.writeText(json)
+                    tmp.delete()
+                }
             } catch (_: Exception) { /* preferences are best-effort */ }
         }
     }

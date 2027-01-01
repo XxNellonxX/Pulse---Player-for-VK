@@ -263,7 +263,9 @@ class AppController(context: Context) : VkListener {
             )
             _moods.value = (_moods.value + (id to next)).let { map -> if (map.size > 1500) map.entries.sortedByDescending { it.value.updatedAt }.take(1500).associate { it.key to it.value } else map }
             samples++
-            if (samples % 3 == 0) persist()
+            // The player already persists every 4 s while playing; this is only
+            // a safety net so mood samples are not left unsaved for long.
+            if (samples % 10 == 0) persist()
         }
     }
 
