@@ -448,9 +448,14 @@
       state.status = 'error';
       state.tracks = [];
       state.playlists = [];
-      state.error = 'VK не подтвердил полную загрузку. Проверьте соединение и повторите синхронизацию.';
-      state.message = state.error;
       state.errorCode = error instanceof Error && /^[a-z_]{1,64}$/.test(error.message) ? error.message : 'website_changed';
+      // VK can answer load_section with an empty payload while the rest of the session works
+      // (owner_playlists still returns data). Tell the user it is on VK's side instead of
+      // blaming the connection; the local library stays intact.
+      state.error = state.errorCode === 'invalid_audio_page'
+        ? 'VK сейчас не отдаёт треки — ограничение на стороне VK. Повторим автоматически.'
+        : 'VK не подтвердил полную загрузку. Проверьте соединение и повторите синхронизацию.';
+      state.message = state.error;
       // A temporary outage must not permanently stop background updates.
       // Preserve the last successful cache and retry with bounded backoff.
       consecutiveFailures++;

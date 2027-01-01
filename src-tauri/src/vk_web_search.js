@@ -54,7 +54,7 @@
           // VK currently wraps global search results as a `recoms` playlist
           // even though the requested loader type is `search`. Both wrappers
           // carry the same raw tuple list; unrelated playlist types still fail.
-          if (!data || typeof data !== 'object' || !Array.isArray(data.list) || (data.type != null && !['search', 'recoms'].includes(data.type))) { finish(null, 'VK не подтвердил результаты поиска. Повторите запрос.'); return; }
+          if (!data || typeof data !== 'object' || !Array.isArray(data.list) || (data.type != null && !['search', 'recoms'].includes(data.type))) { finish(null, 'VK вернул пустой ответ на поиск — это ограничение на стороне VK. Попробуйте ещё раз позже.'); return; }
           finish(data.list);
         },
         onFail() { finish(null, 'Не удалось выполнить поиск VK. Проверьте соединение.'); return true; },
