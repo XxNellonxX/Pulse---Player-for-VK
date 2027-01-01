@@ -12,14 +12,14 @@ Windows использует системный WebView2, macOS — WKWebView. �
 - [Android arm64 — APK 1.0.5](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v1.0.5/VK.Player_1.0.5_aarch64.apk) (пакет 1.0.6 для Android не выпускался).
 - [Последний стабильный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/latest) и [описание 1.0.6](docs/releases/1.0.6.md).
 
-**[Pulse 2.0.0 для Android — предварительный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v2.0.0-android).**
+**[Pulse 2.1.1 для Android — предварительный выпуск](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/tag/v2.1.1-android).**
 Нативное приложение на Kotlin и Jetpack Compose: интерфейс, анимации, навигация и
 плеер больше не рисуются в WebView, он остался только скрытым аудиодвижком VK.
 Живой звук вокруг обложки — тот же, что в настольной версии 1.0.5/1.0.6.
 Ставится поверх Tauri-версии без потери библиотеки, настроек и сессии VK.
 
-- [Android arm64 — APK 2.0.0 (предварительный выпуск)](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v2.0.0-android/Pulse.2.0.0-android.apk).
-- [Описание 2.0.0 для Android](docs/releases/2.0.0-android.md), [отчёт о проверке](docs/release-2.0.0-android-verification.md) и [устройство проекта](docs/ANDROID_NATIVE.md).
+- [Android arm64 — APK 2.1.1 (предварительный выпуск)](https://github.com/XxNellonxX/Pulse---Player-for-VK/releases/download/v2.1.1-android/Pulse.2.1.1-android.apk).
+- [Описание 2.1.1 для Android](docs/releases/2.1.1-android.md), [описание и история 2.1.0](docs/releases/2.1.0-android.md), [отчёт о проверке 2.1.1](docs/release-2.1.1-android-verification.md), [отчёт о проверке 2.1.0](docs/release-2.1.0-android-verification.md) и [устройство проекта](docs/ANDROID_NATIVE.md).
 
 Для обновления завершите Pulse и установите новую версию поверх предыдущей.
 Идентификатор приложения и папки данных остаются прежними. Библиотека и
