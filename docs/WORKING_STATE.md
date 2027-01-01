@@ -434,3 +434,4 @@
 - Документы: `docs/releases/2.1.1-android.md`, `docs/release-2.1.1-android-verification.md`, README (ссылки Android → 2.1.1).
 - Публикация: `release-tauri/github-release-2.1.1-android.mjs` (копия скрипта 2.1.0 с заменой версии), тег `v2.1.1-android`, prerelease=true, make_latest=false; latest — v1.0.6 (Windows).
 - Не проверено: физическое устройство (Huawei Pura 70 Pro / EMUI 14.2), сетевые сценарии VK (внешнее ограничение), Android 7–14.
+- Опубликовано: prerelease 2.1.1-android (id 506081254) 2027-01-01 03:18 UTC, коммит  7d6a1c; ассеты Pulse.2.1.1-android.apk (1 914 833 байт, sha256 574f55b…b2ef) и SHA256SUMS-android-2.1.1.txt; erify подтвердил digest, latestStable остался 1.0.6; proof — elease-tauri/v2.1.1-android-release-proof.json. HEAD-запрос ссылки скачивания — HTTP 200, 1 914 833 байт. Лог эмулятора после установки: k sync error code=invalid_audio_page — VK всё ещё отдаёт пустой payload.
