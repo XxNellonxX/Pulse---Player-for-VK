@@ -849,7 +849,16 @@
     // A resolved mutation Promise alone is insufficient: website service
     // caches can return an already-deleted identity or a stale owned state.
     for (let attempt = 0; attempt < 3; attempt++) {
-      const library = await readSongs(owner, -1, '', run, owner);
+      let library;
+      try {
+        library = await readSongs(owner, -1, '', run, owner);
+      } catch (error) {
+        // The mutation itself already succeeded (VK's audio.add/audio.delete answered with a
+        // receipt). If VK then refuses to list the library (empty load_section payload), the
+        // change is unconfirmed, not failed: report it as such instead of blaming the connection.
+        if (error instanceof Error && error.message === 'invalid_audio_page') throw new Error('mutation_not_verified');
+        throw error;
+      }
       valid(run, owner);
       const found = library.some(item => {
         const identity = trackIdentity(item);
