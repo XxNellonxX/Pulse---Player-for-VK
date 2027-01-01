@@ -116,6 +116,8 @@ class VkEngine(private val context: Context, private val store: Store) {
     private var spectrumJob: Job? = null
     private var spectrumWanted = false
     private var pendingForceFull = false
+    private var autoRetryRun = ""
+    private var autoRetryCount = 0
     private var cachedSeed: String? = null
     private var cachedSeedLoaded = false
     private val requestSeq = AtomicInteger(0)
@@ -183,6 +185,13 @@ class VkEngine(private val context: Context, private val store: Store) {
 
     /** Full resync: new adapter run, no playlist reuse. */
     fun refresh() {
+        autoRetryCount = 0
+        autoRetryRun = ""
+        restartFull()
+    }
+
+    /** Starts a full resync without touching the automatic retry counter. */
+    private fun restartFull() {
         if (loginMode) return
         pendingForceFull = true
         committed = false
@@ -824,8 +833,21 @@ class VkEngine(private val context: Context, private val store: Store) {
                 val prog = snap.optJSONObject("progress")
                 Log.d(TAG, "vk sync error code=" + errCode + " tracks=" + (prog?.optInt("tracks", 0) ?: 0) + "/" + (prog?.optInt("totalTracks", 0) ?: 0) + " playlists=" + (prog?.optInt("completedPlaylists", 0) ?: 0) + "/" + (prog?.optInt("totalPlaylists", 0) ?: 0) + " message=" + message)
                 updateStatus { it.copy(phase = "error", error = errText.ifBlank { message.ifBlank { "VK не подтвердил полную загрузку." } }, message = message) }
+                // A sync can fail transiently (slow network, VK page reload). Retry twice on our own
+                // before asking the user to tap "Повторить".
+                if ((errCode == "request_timeout" || errCode == "invalid_audio_page") && autoRetryRun != run && autoRetryCount < 2) {
+                    autoRetryRun = run
+                    autoRetryCount++
+                    Log.d(TAG, "sync auto-retry " + autoRetryCount + " after " + errCode)
+                    scope.launch {
+                        delay(1500)
+                        if (currentRun == run && !loginMode) restartFull()
+                    }
+                }
             }
             "complete" -> {
+                autoRetryCount = 0
+                autoRetryRun = ""
                 if (poll.full) {
                     val fullRaw = evaluate("(()=>{const a=window.__PULSE_VK_WEB__;if(!a)return null;return a.read(true);})()")
                     if (!fullRaw.isNullOrEmpty() && fullRaw != "null") {
