@@ -70,3 +70,56 @@ Evidence dumps: `home-a11y-final.xml`, `player-a11y.xml`, `queue-a11y.xml`,
 
 `PulseAura.kt` was concurrently replaced by another agent during this pass; its visual
 render is outside the list of changes above.
+
+## Follow-up polish pass — 2027-01-01 UTC
+
+The same `android-native` 2.0.0 app was reviewed again after the broader screen
+catalogue, settings pages, upload flow, and home shortcut grid were added.
+
+### Fixed
+
+1. **Artist releases could not be reached.** The releases row clipped the third
+   card at the right edge without allowing horizontal movement. It is now a
+   horizontal scroll container; a swipe from the final build revealed the later
+   releases at full width (`android-ui-polish-artist-fixed.png` and
+   `android-ui-polish-artist-scrolled.png`).
+2. **The home Settings shortcut opened Profile.** It now opens the System settings
+   page directly. `android-ui-polish-settings-route.xml` confirms the resulting
+   page title and content.
+3. **Equalizer bands were not adjustable by accessibility services.** Each
+   vertical band now exposes a range, current value, spoken decibel state, and
+   `SetProgress` action. The final `android-ui-polish-eq-a11y.xml` reports all ten
+   bands as labeled `android.widget.SeekBar` nodes.
+4. **Large text broke the home layout.** At 130% font scale, shortcut captions
+   left too little room in four columns and “Настроить” split mid-word. The grid
+   switches to three columns when space or text scale requires it, and the two
+   mix actions wrap onto separate rows as whole buttons. Primary button labels
+   may use two centered lines. The 130% result is recorded in
+   `android-ui-polish-font130-fixed.png`; the normal scale keeps the compact
+   four-column grid and a single action row (`android-ui-polish-final-normal2.png`).
+5. **Snackbars remained unnecessarily high over full-screen pages.** Their bottom
+   inset now follows the visible app chrome: above the mini player and navigation
+   normally, and close to the navigation gesture inset when a page or player
+   covers those bars.
+
+### Checks
+
+- `:app:compileDebugKotlin` — passed.
+- `:app:assembleDebug` and signed `:app:assembleRelease` — passed.
+- Signed release APK installed over the existing 2.0.0 data with `adb install -r`;
+  no uninstall or data reset was used. The APK is preserved as
+  `qa/android-ui-polish-release.apk` and verifies with the release certificate
+  SHA-256 `cfcba5ac8c1d8e59318bfce753b183e0ebc3baabc1fbc23da27ee05b4b5510ed`.
+- Emulator: API 35 x86_64, 1080×2400 at 420 dpi (411×914 dp). System font scale was
+  toggled to 1.3 for the large-text check and restored to 1.0 afterward.
+- Physical-device behavior, 360 dp width, landscape, and TalkBack speech remain
+  untested. The accessibility result above confirms roles and actions exposed in
+  Android's accessibility tree, not real spoken feedback.
+
+### Files changed in this follow-up
+
+- `ui/CatalogScreens.kt` — horizontally scrollable artist releases.
+- `ui/HomeScreen.kt` — adaptive shortcut grid, direct Settings route, wrapping mix
+  actions, responsive primary-button labels.
+- `ui/SettingsScreens.kt` — adjustable equalizer band semantics.
+- `ui/App.kt` — snackbar inset follows visible chrome.

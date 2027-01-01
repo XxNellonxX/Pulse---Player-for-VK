@@ -31,11 +31,31 @@ fun PulseRoot(controller: AppController) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var playlistId by rememberSaveable { mutableStateOf<String?>(null) }
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
     var snackbar by remember { mutableStateOf<String?>(null) }
     val current by controller.player.current.collectAsState()
+    val snackbarBottomPadding = if (page == null && !playerOpen && playlistId == null) 138.dp else 24.dp
 
     LaunchedEffect(Unit) {
         controller.messages.collect { msg -> snackbar = msg }
+    }
+    LaunchedEffect(Unit) {
+        controller.screenRequests.collect { request ->
+            when {
+                request.startsWith("settings:") -> page = request
+                request.startsWith("page:") -> page = request
+                request.startsWith("artist:") || request.startsWith("release:") -> page = request
+                request.startsWith("search:") -> {
+                    val source = request.removePrefix("search:")
+                    controller.updateSettings { it.copy(searchSource = source) }
+                    page = null
+                    tab = 1
+                }
+                request.startsWith("tab:") -> {
+                    request.removePrefix("tab:").toIntOrNull()?.let { if (it in 0..5) { page = null; tab = it } }
+                }
+            }
+        }
     }
     LaunchedEffect(snackbar) {
         val shown = snackbar
@@ -45,33 +65,53 @@ fun PulseRoot(controller: AppController) {
         }
     }
 
-    BackHandler(enabled = playerOpen) { playerOpen = false }
-    BackHandler(enabled = !playerOpen && playlistId != null) { playlistId = null }
-    BackHandler(enabled = !playerOpen && playlistId == null && tab != 0) { tab = 0 }
+    BackHandler(enabled = page != null) { page = null }
+    BackHandler(enabled = page == null && playerOpen) { playerOpen = false }
+    BackHandler(enabled = page == null && !playerOpen && playlistId != null) { playlistId = null }
+    BackHandler(enabled = page == null && !playerOpen && playlistId == null && tab != 0) { tab = 0 }
 
     Box(Modifier.fillMaxSize().background(colors.bg)) {
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (playerOpen || playlistId != null) Modifier.clearAndSetSemantics {} else Modifier),
+                .then(if (playerOpen || playlistId != null || page != null) Modifier.clearAndSetSemantics {} else Modifier),
         ) {
             Box(Modifier.fillMaxWidth().weight(1f).statusBarsPadding()) {
                 when (tab) {
-                    0 -> HomeScreen(controller, onOpenTab = { tab = it }, onOpenPlaylist = { playlistId = it })
+                    0 -> HomeScreen(controller, onOpenTab = { tab = it }, onOpenPlaylist = { playlistId = it }, onOpenPage = { page = it })
                     1 -> SearchScreen(controller)
                     2 -> MixScreen(controller)
                     3 -> VibeScreen(controller)
                     4 -> LibraryScreen(controller, onOpenPlaylist = { playlistId = it })
-                    else -> ProfileScreen(controller)
+                    else -> ProfileScreen(controller, onOpenSettings = { page = "settings:" + it })
                 }
             }
-            if (current != null) {
+            if (current != null && page == null) {
                 MiniPlayer(controller, onOpen = { playerOpen = true })
             }
-            PulseBottomBar(selected = tab, onSelect = { tab = it })
+            if (page == null) PulseBottomBar(selected = tab, onSelect = { tab = it })
         }
 
-        if (playlistId != null) {
+        if (page != null) {
+            Box(Modifier.fillMaxSize()) {
+                val p = page ?: ""
+                when {
+                    p.startsWith("settings:") -> SettingsPage(controller, p.removePrefix("settings:"), onBack = { page = null })
+                    p == "page:history" -> HistoryScreen(controller, onBack = { page = null })
+                    p == "page:playlists" -> PlaylistsScreen(controller, onBack = { page = null }, onOpenPlaylist = { playlistId = it; page = null })
+                    p == "page:catalog" -> CatalogScreen(controller, onBack = { page = null }, onOpenArtist = { page = "artist:" + it })
+                    p == "page:updates" -> UpdatesScreen(controller, onBack = { page = null }, onOpenArtist = { page = "artist:" + it }, onOpenRelease = { page = "release:" + it })
+                    p == "page:snippets" -> SnippetsScreen(controller, onBack = { page = null })
+                    p == "page:recommend" -> RecommendationsScreen(controller, onBack = { page = null })
+                    p == "page:local" -> LocalFilesScreen(controller, onBack = { page = null })
+                    p == "page:upload" -> UploadScreen(controller, onBack = { page = null })
+                    p.startsWith("artist:") -> ArtistScreen(controller, p.removePrefix("artist:"), onBack = { page = null }, onOpenRelease = { page = "release:" + it })
+                    p.startsWith("release:") -> ReleaseScreen(controller, p.removePrefix("release:"), onBack = { page = null })
+                    else -> SettingsPage(controller, "system", onBack = { page = null })
+                }
+            }
+        }
+        if (playlistId != null && page == null) {
             Box(Modifier.then(if (playerOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                 PlaylistScreen(controller, playlistId ?: "", onBack = { playlistId = null })
             }
@@ -82,7 +122,7 @@ fun PulseRoot(controller: AppController) {
 
         PulseSnackbar(
             message = snackbar,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 138.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = snackbarBottomPadding),
         )
     }
 }

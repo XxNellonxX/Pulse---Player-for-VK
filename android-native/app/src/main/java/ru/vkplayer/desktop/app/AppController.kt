@@ -6,6 +6,8 @@ import android.webkit.WebStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -14,14 +16,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import ru.vkplayer.desktop.data.NativeSettings
+import ru.vkplayer.desktop.data.MoodSample
+import ru.vkplayer.desktop.data.VibePinData
 import ru.vkplayer.desktop.data.Playlist
 import ru.vkplayer.desktop.data.SavedState
 import ru.vkplayer.desktop.data.Store
 import ru.vkplayer.desktop.data.Track
 import ru.vkplayer.desktop.engine.SearchOutcome
+import ru.vkplayer.desktop.engine.JsonOutcome
+import ru.vkplayer.desktop.engine.UploadOutcome
 import ru.vkplayer.desktop.engine.VkEngine
 import ru.vkplayer.desktop.engine.VkListener
 import ru.vkplayer.desktop.engine.VkStatus
+import ru.vkplayer.desktop.catalog.ExternalCatalog
 import ru.vkplayer.desktop.lyrics.LyricsRepository
 import ru.vkplayer.desktop.player.MediaCommands
 import ru.vkplayer.desktop.player.PlayerController
@@ -49,6 +56,11 @@ class AppController(context: Context) : VkListener {
     private val _playlistMap = MutableStateFlow<Map<String, Playlist>>(emptyMap())
     val playlistMap: StateFlow<Map<String, Playlist>> = _playlistMap
 
+    private val _moods = MutableStateFlow<Map<String, MoodSample>>(emptyMap())
+    val moods: StateFlow<Map<String, MoodSample>> = _moods
+    private val _vibePins = MutableStateFlow<List<VibePinData>>(emptyList())
+    val vibePins: StateFlow<List<VibePinData>> = _vibePins
+
     val settings = MutableStateFlow(NativeSettings())
     val vkStatus: StateFlow<VkStatus> = engine.status
 
@@ -59,6 +71,12 @@ class AppController(context: Context) : VkListener {
     val messages: SharedFlow<String> = _messages
 
     fun toast(text: String) { _messages.tryEmit(text) }
+
+    private val _screenRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val screenRequests: SharedFlow<String> = _screenRequests
+
+    /** Asks the root navigation to open a tab, settings page or search scope. */
+    fun openScreen(screen: String) { _screenRequests.tryEmit(screen) }
 
     private val _libraryBusy = MutableStateFlow<Set<String>>(emptySet())
     val libraryBusy: StateFlow<Set<String>> = _libraryBusy
@@ -89,9 +107,12 @@ class AppController(context: Context) : VkListener {
         }
         val saved = store.readState()
         settings.value = saved.settings
+        _moods.value = saved.moods
+        _vibePins.value = saved.vibePins
         if (saved.aliases.isNotEmpty()) _aliases.value = saved.aliases
         player.volume.value = saved.settings.volume
         player.visualizer.value = saved.settings.visualizerEnabled
+        player.applyPlaybackSettings(saved.settings)
         propagationPrefs(saved.settings.lockscreenControls)
         scope.launch {
             val snap = withContext(Dispatchers.IO) {
@@ -122,6 +143,7 @@ class AppController(context: Context) : VkListener {
             // otherwise tracks from finished search/mix queues survive restarts.
             persist()
             engine.start()
+            scope.launch { learnMoods() }
             scope.launch {
                 var wasPlaying = false
                 player.playing.collect { playing ->
@@ -170,6 +192,8 @@ class AppController(context: Context) : VkListener {
                 position = player.position.value,
                 extras = player.allExtras().toList(),
                 aliases = _aliases.value,
+                moods = _moods.value,
+                vibePins = _vibePins.value,
             )
         )
     }
@@ -178,11 +202,69 @@ class AppController(context: Context) : VkListener {
         val previous = settings.value
         val next = transform(previous)
         settings.value = next
+        if (next.visualizerEnabled != previous.visualizerEnabled) player.setVisualizer(next.visualizerEnabled)
+        player.applyPlaybackSettings(next)
         if (next.lockscreenControls != previous.lockscreenControls) {
             propagationPrefs(next.lockscreenControls)
             PulsePlaybackService.setLockscreenControls(next.lockscreenControls)
         }
         persist()
+    }
+
+    // ---- Pulse Dial & Vibe ---------------------------------------------------
+
+    fun setDial(energy: Float, dark: Float, novelty: Float) {
+        updateSettings { it.copy(dialEnergy = energy.coerceIn(0f, 1f), dialDark = dark.coerceIn(0f, 1f), dialNovelty = novelty.coerceIn(0f, 1f)) }
+    }
+
+    fun pinVibe(id: String, title: String, subtitle: String, tone: String, trackIds: List<String>) {
+        if (trackIds.isEmpty()) return
+        val pin = VibePinData(id = id, title = title, subtitle = subtitle, tone = tone, trackIds = trackIds.take(200), createdAt = System.currentTimeMillis())
+        _vibePins.value = (listOf(pin) + _vibePins.value.filterNot { it.id == id }).take(24)
+        persist()
+        toast("Капсула закреплена: " + title)
+    }
+
+    fun unpinVibe(id: String) {
+        _vibePins.value = _vibePins.value.filterNot { it.id == id }
+        persist()
+        toast("Капсула откреплена")
+    }
+
+    /** Samples the real spectrum while a track plays and keeps a small local
+     * energy/darkness profile. Nothing leaves the device. */
+    private suspend fun learnMoods() {
+        var samples = 0
+        while (scope.isActive) {
+            delay(1400)
+            val id = player.current.value?.id ?: continue
+            if (!player.playing.value || !player.visualizer.value) continue
+            val spectrum = player.spectrum.value
+            if (spectrum.size < 8) continue
+            val values = spectrum.take(24).map { it.coerceIn(0f, 1f) }
+            if (values.none { it > 0.015f }) continue
+            val rms = kotlin.math.sqrt(values.sumOf { (it * it).toDouble() } / values.size).toFloat()
+            val energy = (rms * 1.75f).coerceIn(0f, 1f)
+            var weighted = 0f
+            var total = 0f
+            values.forEachIndexed { index, value ->
+                weighted += value * index.toFloat() / (values.size - 1).coerceAtLeast(1)
+                total += value
+            }
+            val dark = (1f - weighted / total.coerceAtLeast(0.001f)).coerceIn(0f, 1f)
+            val previous = _moods.value[id]
+            val count = kotlin.math.round((previous?.confidence ?: 0f) * 20f).toInt() + 1
+            val ratio = minOf(0.28f, 1f / count)
+            val next = MoodSample(
+                energy = ((previous?.energy ?: energy) * (1f - ratio) + energy * ratio).coerceIn(0f, 1f),
+                dark = ((previous?.dark ?: dark) * (1f - ratio) + dark * ratio).coerceIn(0f, 1f),
+                confidence = (count / 20f).coerceIn(0f, 1f),
+                updatedAt = System.currentTimeMillis(),
+            )
+            _moods.value = (_moods.value + (id to next)).let { map -> if (map.size > 1500) map.entries.sortedByDescending { it.value.updatedAt }.take(1500).associate { it.key to it.value } else map }
+            samples++
+            if (samples % 3 == 0) persist()
+        }
     }
 
     private fun propagationPrefs(lockscreen: Boolean) {
@@ -242,6 +324,73 @@ class AppController(context: Context) : VkListener {
 
     suspend fun search(query: String): SearchOutcome = engine.searchTracks(query)
 
+    suspend fun searchExternal(source: String, query: String): SearchOutcome {
+        val out = ExternalCatalog.search(source, query)
+        return SearchOutcome(out.tracks, out.error)
+    }
+
+    /** Finds the closest VK recording for a SoundCloud/Yandex result, then
+     * queues a few close matches so playback stays inside the single engine. */
+    fun playExternal(track: Track, sourceLabel: String) {
+        scope.launch {
+            toast("Ищем этот трек в VK…")
+            val out = engine.searchTracks((track.artist + " " + track.title).trim())
+            val found = out.tracks.orEmpty()
+            if (found.isEmpty()) {
+                toast(out.error ?: "В VK не нашлось подходящей записи для этого трека")
+                return@launch
+            }
+            fun norm(value: String) = value.lowercase().replace(Regex("[^a-zа-яё0-9]+"), " ").trim()
+            val title = norm(track.title)
+            val artistTokens = norm(track.artist).split(" ").filter { it.length > 1 }.toSet()
+            val ranked = found.map { candidate ->
+                val ct = norm(candidate.title)
+                val ca = norm(candidate.artist)
+                var score = 0
+                if (ct == title) score += 12 else if (ct.contains(title) || title.contains(ct)) score += 6
+                for (token in artistTokens) if (ca.contains(token)) score += 3
+                if (candidate.explicit == track.explicit) score += 1
+                candidate to score
+            }.sortedByDescending { it.second }
+            val top = ranked.firstOrNull()
+            if (top == null) {
+                toast("В VK не нашлось подходящей записи")
+            } else {
+                val list = ranked.take(4).map { it.first }
+                player.playList(list, 0, sourceLabel)
+                toast("Включено из VK: " + top.first.title + " — " + top.first.artist)
+            }
+        }
+    }
+
+    suspend fun artistAction(input: JSONObject): JsonOutcome = engine.artistAction(input)
+
+    suspend fun uploadMp3(
+        uri: android.net.Uri,
+        displayName: String,
+        title: String,
+        artist: String,
+        onProgress: (phase: String, percent: Int?, message: String) -> Unit,
+    ): UploadOutcome = engine.uploadMp3(uri, displayName, title, artist, onProgress)
+
+    suspend fun playlistAction(operation: String, playlistId: String?, title: String, description: String, trackIds: List<String>): JsonOutcome =
+        engine.playlistAction(operation, playlistId, title, description, trackIds)
+
+    suspend fun createPlaylist(title: String, description: String = "", trackIds: List<String> = emptyList()): JsonOutcome =
+        playlistAction("create", null, title, description, trackIds)
+
+    suspend fun addTrackToPlaylist(playlistId: String, trackId: String): JsonOutcome =
+        playlistAction("add-track", playlistId, "", "", listOf(trackId))
+
+    suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String): JsonOutcome =
+        playlistAction("remove-track", playlistId, "", "", listOf(trackId))
+
+    suspend fun editPlaylist(playlistId: String, title: String, description: String, trackIds: List<String>): JsonOutcome =
+        playlistAction("edit", playlistId, title, description, trackIds)
+
+    suspend fun deletePlaylist(playlistId: String): JsonOutcome =
+        playlistAction("delete", playlistId, "", "", emptyList())
+
     suspend fun setInLibrary(track: Track, add: Boolean): String? {
         val busy = _libraryBusy.value
         if (busy.contains(track.id)) return null
@@ -288,6 +437,19 @@ class AppController(context: Context) : VkListener {
         }
         if (shuffle && !player.shuffle.value) player.setShuffle(true)
         player.playList(list, 0, playlist.title)
+    }
+
+    /** Plays the real VK preview clip for a track and stops at the clip end. */
+    fun playSnippet(track: Track, from: Double, to: Double) {
+        player.playList(listOf(track), 0, "Сниппеты")
+        scope.launch {
+            delay(850)
+            if (player.current.value?.id != track.id) return@launch
+            player.seek(from.coerceAtLeast(0.0))
+            val durationMs = ((to - from).coerceAtLeast(1.0) * 1000.0).toLong()
+            delay(durationMs)
+            if (player.current.value?.id == track.id) player.pause()
+        }
     }
 
     // ---- VkListener ----------------------------------------------------------

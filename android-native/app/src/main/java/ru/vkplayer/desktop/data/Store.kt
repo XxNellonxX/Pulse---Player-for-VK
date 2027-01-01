@@ -9,12 +9,73 @@ import java.util.concurrent.Executors
 data class NativeSettings(
     val displayName: String = "",
     val accent: Long = 0xFFB6F36A,
+    val accentFollowsPalette: Boolean = true,
+    val palette: String = "graphite",
+    val textScale: Float = 1f,
+    val ambientEffects: Boolean = true,
+    val density: String = "comfortable",
+    val style: String = "soft",
+    val reducedMotion: Boolean = false,
     val lockscreenControls: Boolean = true,
     val visualizerEnabled: Boolean = true,
     val volume: Float = 0.8f,
     val shuffle: Boolean = false,
     val repeat: String = "off",
+    val autoplay: Boolean = true,
+    val autoSkip: Boolean = true,
+    val preferExplicit: Boolean = false,
+    val equalizerEnabled: Boolean = false,
+    val equalizerPreset: String = "flat",
+    val equalizerBands: List<Float> = List(10) { 0f },
+    val equalizerPreamp: Float = 0f,
+    val dialEnergy: Float = 0.58f,
+    val dialDark: Float = 0.38f,
+    val dialNovelty: Float = 0.35f,
+    val searchSource: String = "vk",
 )
+
+data class MoodSample(
+    val energy: Float,
+    val dark: Float,
+    val confidence: Float,
+    val updatedAt: Long,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("energy", energy.toDouble()).put("dark", dark.toDouble())
+        .put("confidence", confidence.toDouble()).put("updatedAt", updatedAt)
+
+    companion object {
+        fun fromJson(o: JSONObject): MoodSample = MoodSample(
+            energy = o.optDouble("energy", 0.5).toFloat().coerceIn(0f, 1f),
+            dark = o.optDouble("dark", 0.5).toFloat().coerceIn(0f, 1f),
+            confidence = o.optDouble("confidence", 0.0).toFloat().coerceIn(0f, 1f),
+            updatedAt = o.optLong("updatedAt", 0L),
+        )
+    }
+}
+
+data class VibePinData(
+    val id: String,
+    val title: String,
+    val subtitle: String = "",
+    val tone: String = "pin",
+    val trackIds: List<String> = emptyList(),
+    val createdAt: Long = 0,
+) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("subtitle", subtitle)
+        .put("tone", tone).put("trackIds", JSONArray(trackIds)).put("createdAt", createdAt)
+
+    companion object {
+        fun fromJson(o: JSONObject): VibePinData? {
+            val id = o.optString("id", "")
+            if (id.isEmpty()) return null
+            val ids = ArrayList<String>()
+            val arr = o.optJSONArray("trackIds")
+            if (arr != null) for (i in 0 until arr.length()) arr.optString(i, "").takeIf { it.isNotEmpty() }?.let(ids::add)
+            return VibePinData(id, o.optString("title", "Капсула"), o.optString("subtitle", ""), o.optString("tone", "pin"), ids, o.optLong("createdAt", 0L))
+        }
+    }
+}
 
 data class SavedState(
     val settings: NativeSettings = NativeSettings(),
@@ -24,6 +85,8 @@ data class SavedState(
     val position: Double = 0.0,
     val extras: List<Track> = emptyList(),
     val aliases: Map<String, String> = emptyMap(),
+    val moods: Map<String, MoodSample> = emptyMap(),
+    val vibePins: List<VibePinData> = emptyList(),
 )
 
 /** Raw VK catalog exactly as the page adapter produced it. Kept as strings so
@@ -82,11 +145,29 @@ class Store(private val context: Context) {
         val settings = JSONObject()
             .put("displayName", s.displayName)
             .put("accent", s.accent)
+            .put("accentFollowsPalette", s.accentFollowsPalette)
+            .put("palette", s.palette)
+            .put("textScale", s.textScale.toDouble())
+            .put("ambientEffects", s.ambientEffects)
+            .put("density", s.density)
+            .put("style", s.style)
+            .put("reducedMotion", s.reducedMotion)
             .put("lockscreenControls", s.lockscreenControls)
             .put("visualizerEnabled", s.visualizerEnabled)
             .put("volume", s.volume.toDouble())
             .put("shuffle", s.shuffle)
             .put("repeat", s.repeat)
+            .put("autoplay", s.autoplay)
+            .put("autoSkip", s.autoSkip)
+            .put("preferExplicit", s.preferExplicit)
+            .put("equalizerEnabled", s.equalizerEnabled)
+            .put("equalizerPreset", s.equalizerPreset)
+            .put("equalizerBands", JSONArray(s.equalizerBands))
+            .put("equalizerPreamp", s.equalizerPreamp.toDouble())
+            .put("dialEnergy", s.dialEnergy.toDouble())
+            .put("dialDark", s.dialDark.toDouble())
+            .put("dialNovelty", s.dialNovelty.toDouble())
+            .put("searchSource", s.searchSource)
         return JSONObject()
             .put("version", 1)
             .put("settings", settings)
@@ -96,18 +177,40 @@ class Store(private val context: Context) {
             .put("position", state.position)
             .put("extras", JSONArray().also { arr -> for (t in state.extras) arr.put(t.toJson()) })
             .put("aliases", JSONObject().also { obj -> for ((k, v) in state.aliases) obj.put(k, v) })
+            .put("moods", JSONObject().also { obj -> for ((k, v) in state.moods) obj.put(k, v.toJson()) })
+            .put("vibePins", JSONArray().also { arr -> for (pin in state.vibePins) arr.put(pin.toJson()) })
     }
 
     private fun stateFromJson(o: JSONObject): SavedState {
         val s = o.optJSONObject("settings") ?: JSONObject()
+        val rawBands = s.optJSONArray("equalizerBands")
+        val bands = if (rawBands != null && rawBands.length() == 10) List(10) { rawBands.optDouble(it, 0.0).toFloat().coerceIn(-12f, 12f) } else List(10) { 0f }
         val settings = NativeSettings(
             displayName = s.optString("displayName", ""),
             accent = s.optLong("accent", 0xFFB6F36A),
+            accentFollowsPalette = s.optBoolean("accentFollowsPalette", true),
+            palette = s.optString("palette", "graphite"),
+            textScale = s.optDouble("textScale", 1.0).toFloat().coerceIn(0.85f, 1.30f),
+            ambientEffects = s.optBoolean("ambientEffects", true),
+            density = s.optString("density", "comfortable").let { if (it == "compact") "compact" else "comfortable" },
+            style = s.optString("style", "soft"),
+            reducedMotion = s.optBoolean("reducedMotion", false),
             lockscreenControls = s.optBoolean("lockscreenControls", true),
             visualizerEnabled = s.optBoolean("visualizerEnabled", true),
             volume = s.optDouble("volume", 0.85).toFloat().coerceIn(0f, 1f),
             shuffle = s.optBoolean("shuffle", false),
             repeat = s.optString("repeat", "off").let { if (it == "all" || it == "one") it else "off" },
+            autoplay = s.optBoolean("autoplay", true),
+            autoSkip = s.optBoolean("autoSkip", true),
+            preferExplicit = s.optBoolean("preferExplicit", false),
+            equalizerEnabled = s.optBoolean("equalizerEnabled", false),
+            equalizerPreset = s.optString("equalizerPreset", "flat"),
+            equalizerBands = bands,
+            equalizerPreamp = s.optDouble("equalizerPreamp", 0.0).toFloat().coerceIn(-12f, 0f),
+            dialEnergy = s.optDouble("dialEnergy", 0.58).toFloat().coerceIn(0f, 1f),
+            dialDark = s.optDouble("dialDark", 0.38).toFloat().coerceIn(0f, 1f),
+            dialNovelty = s.optDouble("dialNovelty", 0.35).toFloat().coerceIn(0f, 1f),
+            searchSource = s.optString("searchSource", "vk"),
         )
         return SavedState(
             settings = settings,
@@ -117,7 +220,28 @@ class Store(private val context: Context) {
             position = o.optDouble("position", 0.0).coerceAtLeast(0.0),
             extras = Track.listFromArray(o.optJSONArray("extras")),
             aliases = readAliases(o.optJSONObject("aliases")),
+            moods = readMoods(o.optJSONObject("moods")),
+            vibePins = readPins(o.optJSONArray("vibePins")),
         )
+    }
+
+    private fun readMoods(o: JSONObject?): Map<String, MoodSample> {
+        if (o == null) return emptyMap()
+        val out = HashMap<String, MoodSample>()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = o.optJSONObject(k) ?: continue
+            if (k.isNotEmpty()) out[k] = MoodSample.fromJson(v)
+        }
+        return out
+    }
+
+    private fun readPins(a: JSONArray?): List<VibePinData> {
+        if (a == null) return emptyList()
+        val out = ArrayList<VibePinData>()
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { VibePinData.fromJson(it) }?.let(out::add)
+        return out.take(24)
     }
 
     private fun readAliases(o: JSONObject?): Map<String, String> {
@@ -186,11 +310,23 @@ class Store(private val context: Context) {
             settings = NativeSettings(
                 displayName = s.optString("displayName", ""),
                 accent = parseHexColor(s.optString("accent", "#b6f36a")),
+                accentFollowsPalette = s.optString("palette", "").isEmpty(),
+                palette = s.optString("palette", "graphite").let { if (it.isBlank()) "graphite" else it },
+                textScale = s.optDouble("textScale", 1.0).toFloat().coerceIn(0.85f, 1.30f),
+                ambientEffects = s.optBoolean("ambientEffects", true),
+                density = s.optString("density", "comfortable"),
+                style = s.optString("style", "soft"),
+                reducedMotion = s.optBoolean("reducedMotion", false),
                 lockscreenControls = s.optBoolean("lockscreenControls", true),
                 visualizerEnabled = s.optBoolean("visualizerEnabled", true),
                 volume = s.optDouble("volume", 0.85).toFloat().coerceIn(0f, 1f),
                 shuffle = s.optBoolean("shuffle", false),
                 repeat = s.optString("repeat", "off").let { if (it == "all" || it == "one") it else "off" },
+                autoplay = s.optBoolean("autoplay", true),
+                autoSkip = s.optBoolean("autoSkip", true),
+                preferExplicit = s.optBoolean("preferExplicit", false),
+                equalizerEnabled = s.optBoolean("equalizerEnabled", false),
+                equalizerPreset = s.optString("equalizerPreset", "flat"),
             ),
             queue = stringList(legacy.state.optJSONArray("queue")),
             history = stringList(legacy.state.optJSONArray("history")),

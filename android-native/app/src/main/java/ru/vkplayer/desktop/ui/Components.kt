@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.vkplayer.desktop.data.Track
+import kotlin.math.abs
 
 @Composable
 fun Cover(
@@ -126,13 +127,17 @@ fun TrackRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
     subtitleOverride: String? = null,
 ) {
     val colors = Pulse.colors
     Row(
         modifier = modifier
+            .then(if (active) Modifier.pulseGlow(RoundedCornerShape(14.dp), 0.16f, 10.dp) else Modifier)
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
+            .background(if (active) colors.accent.copy(alpha = 0.08f) else Color.Transparent)
+            .then(if (active) Modifier.border(1.dp, colors.accent.copy(alpha = 0.22f), RoundedCornerShape(14.dp)) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -158,7 +163,13 @@ fun TrackRow(
         }
         Spacer(Modifier.width(8.dp))
         when {
-            trailing != null -> trailing()
+            trailing != null || onMore != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                if (trailing != null) trailing()
+                if (onMore != null) {
+                    if (trailing != null) Spacer(Modifier.width(2.dp))
+                    CircleAction(PulseIcons.More, onClick = onMore, size = 34.dp, iconSize = 18.dp, contentDescription = "Действия с треком " + track.title)
+                }
+            }
             active -> PlayingBars(active = playing, color = colors.accent, modifier = Modifier.padding(horizontal = 4.dp))
             track.duration > 0 -> Text(FormatTime(track.duration.toDouble()), style = PulseType.clock, color = colors.muted)
             else -> Text("", style = PulseType.clock)
@@ -198,6 +209,7 @@ fun PulseChip(
     val colors = Pulse.colors
     Row(
         modifier = modifier
+            .then(if (selected) Modifier.pulseGlow(RoundedCornerShape(50), 0.38f, 16.dp) else Modifier)
             .clip(RoundedCornerShape(50))
             .background(if (selected) colors.accent else colors.surfaceHigh)
             .border(1.dp, if (selected) Color.Transparent else colors.strokeStrong, RoundedCornerShape(50))
@@ -227,6 +239,7 @@ fun CircleAction(
     val colors = Pulse.colors
     Box(
         modifier = modifier
+            .then(if (filled) Modifier.pulseGlow(CircleShape, 0.38f, 18.dp) else Modifier)
             .size(size)
             .clip(CircleShape)
             .background(if (filled) colors.accent else colors.surfaceHigh)
@@ -279,13 +292,41 @@ fun PulseSlider(
                     last.floatValue = f
                     currentOnChange(f)
                 }
-                apply(down.position.x)
-                down.consume()
-                drag(down.id) { change ->
-                    apply(change.position.x)
-                    change.consume()
+                // Wait for a clearly horizontal movement before claiming the
+                // gesture. A vertical swipe belongs to the parent scroll and
+                // must never move a slider by accident.
+                val touchSlop = viewConfiguration.touchSlop
+                var decided = false
+                var horizontal = false
+                var pointerUp = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) { pointerUp = true; break }
+                    if (!decided) {
+                        val dx = abs(change.position.x - down.position.x)
+                        val dy = abs(change.position.y - down.position.y)
+                        if (dx > touchSlop && dx > dy) {
+                            decided = true; horizontal = true
+                            change.consume()
+                            apply(change.position.x)
+                        } else if (dy > touchSlop) {
+                            decided = true; horizontal = false
+                            break
+                        }
+                    } else if (horizontal) {
+                        if (change.position != change.previousPosition) {
+                            apply(change.position.x)
+                            change.consume()
+                        }
+                    }
                 }
-                currentOnFinished(last.floatValue)
+                if (pointerUp && !decided) {
+                    apply(down.position.x)
+                    currentOnFinished(last.floatValue)
+                } else if (horizontal) {
+                    currentOnFinished(last.floatValue)
+                }
               }
             }
     ) {
@@ -307,6 +348,7 @@ fun PulseSwitch(checked: Boolean, contentDescription: String, onChange: (Boolean
     val offset by animateDpAsState(if (checked) 20.dp else 2.dp, label = "switch")
     Box(
         modifier = Modifier
+            .then(if (checked) Modifier.pulseGlow(RoundedCornerShape(50), 0.26f, 12.dp) else Modifier)
             .size(width = 48.dp, height = 28.dp)
             .clip(RoundedCornerShape(50))
             .background(if (checked) colors.accent else colors.strokeStrong)
@@ -333,6 +375,7 @@ fun CardBox(
     val colors = Pulse.colors
     Box(
         modifier = modifier
+            .pulseGlow(RoundedCornerShape(PulseDims.radius), 0.10f, 14.dp)
             .clip(RoundedCornerShape(PulseDims.radius))
             .background(colors.surface)
             .border(1.dp, colors.stroke, RoundedCornerShape(PulseDims.radius))

@@ -19,8 +19,8 @@ android {
         applicationId = "ru.vkplayer.desktop"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2000000
-        versionName = "2.0.0"
+        versionCode = 2100000
+        versionName = "2.1.0"
     }
     signingConfigs {
         if (pulseKeystore != null) {

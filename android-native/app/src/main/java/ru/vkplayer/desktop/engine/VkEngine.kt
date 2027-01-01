@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.ConsoleMessage
@@ -15,6 +16,7 @@ import android.webkit.WebViewClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,6 +33,9 @@ import ru.vkplayer.desktop.data.Playlist
 import ru.vkplayer.desktop.data.Store
 import ru.vkplayer.desktop.data.Track
 import ru.vkplayer.desktop.data.VkSnapshot
+import ru.vkplayer.desktop.data.jstr
+import java.io.InputStream
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
@@ -51,6 +57,13 @@ data class VkStatus(
 
 data class SearchOutcome(val tracks: List<Track>?, val error: String?)
 data class CommandOutcome(val ok: Boolean, val error: String?)
+data class JsonOutcome(val data: JSONObject?, val error: String?)
+data class UploadOutcome(
+    val ok: Boolean,
+    val trackId: String?,
+    val message: String,
+    val uncertain: Boolean = false,
+)
 
 interface VkListener {
     fun onVkStatus(status: VkStatus) {}
@@ -113,6 +126,9 @@ class VkEngine(private val context: Context, private val store: Store) {
     private var assetsSearch: String? = null
     private var assetsAdapter: String? = null
     private var assetsLibraryActions: String? = null
+    private var assetsArtist: String? = null
+    private var assetsPlaylistActions: String? = null
+    private var assetsUpload: String? = null
 
     // ---- public API --------------------------------------------------------
 
@@ -236,6 +252,12 @@ class VkEngine(private val context: Context, private val store: Store) {
     }
 
     suspend fun searchTracks(query: String): SearchOutcome {
+        val first = searchTracksOnce(query)
+        if (staleWebsite(first.error) && reloadPageAndWaitReady()) return searchTracksOnce(query)
+        return first
+    }
+
+    private suspend fun searchTracksOnce(query: String): SearchOutcome {
         if (!pageReady || loginMode) return SearchOutcome(null, "VK ещё не подключён. Дождитесь загрузки музыки.")
         val owner = accountId
         if (owner <= 0) return SearchOutcome(null, "Войдите в VK, чтобы искать музыку.")
@@ -255,7 +277,60 @@ class VkEngine(private val context: Context, private val store: Store) {
         return SearchOutcome(null, "Поиск VK не ответил. Проверьте соединение и повторите.")
     }
 
+    /** VK deploys a new website bundle several times a day. A hidden page that
+     *  was loaded before a deploy keeps stale lazy chunks, and the action
+     *  adapters then answer «Обновите приложение». Reloading the same page
+     *  restores the current bundle; the caller retries the operation once. */
+    private fun staleWebsite(error: String?): Boolean = error != null && error.contains("Обновите приложение")
+
+    private suspend fun adaptersReady(): Boolean = evaluate("(()=>{return !!(window.__PULSE_VK_WEB__&&window.__PULSE_VK_LIBRARY_ACTIONS__&&window.__PULSE_VK_ARTISTS__&&window.__PULSE_VK_PLAYLIST_ACTIONS__&&window.__PULSE_VK_SEARCH__);})()") == "true"
+
+    private suspend fun waitForAdapters(timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (loginMode) return false
+            if (pageReady && accountId > 0 && adaptersReady()) return true
+            delay(300)
+        }
+        return false
+    }
+
+    private suspend fun catalogComplete(): Boolean = evaluate("(()=>{const a=window.__PULSE_VK_WEB__;return !!a&&a.status==='complete';})()") == "true"
+
+    /** Reloads the music page and waits for the adapters and the refreshed
+     *  catalog, so the retried operation does not queue behind a full sync. */
+    private suspend fun reloadPageAndWaitReady(timeoutMs: Long = 180000): Boolean {
+        if (loginMode) return false
+        val wv = webView ?: return false
+        Log.d(TAG, "stale VK page: reloading")
+        pageReady = false
+        wv.settings.userAgentString = DESKTOP_UA
+        wv.loadUrl(AUDIO_URL)
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            delay(500)
+            if (loginMode) return false
+            if (!pageReady || accountId <= 0) continue
+            if (adaptersReady() && catalogComplete()) return true
+        }
+        return false
+    }
+
     suspend fun changeLibrary(operation: String, trackId: String): String? {
+        val first = changeLibraryOnce(operation, trackId)
+        if (first == null) return null
+        if (staleWebsite(first) && reloadPageAndWaitReady()) {
+            Log.d(TAG, "changeLibrary retry after page reload")
+            return changeLibraryOnce(operation, trackId)
+        }
+        if (first.startsWith("Изменение библиотеки VK пока недоступно") && waitForAdapters(15000)) {
+            Log.d(TAG, "changeLibrary retry after adapter wait")
+            return changeLibraryOnce(operation, trackId)
+        }
+        return first
+    }
+
+    private suspend fun changeLibraryOnce(operation: String, trackId: String): String? {
         val owner = accountId
         if (!pageReady || loginMode || owner <= 0) return "VK ещё не подключён."
         val key = "lib" + System.nanoTime()
@@ -277,6 +352,219 @@ class VkEngine(private val context: Context, private val store: Store) {
         return "VK не подтвердил изменение вовремя. Обновите библиотеку и повторите."
     }
 
+    /** Artist catalog, releases, updates, snippets and recommendations through
+     *  the same VK page client the desktop app uses. */
+    suspend fun artistAction(input: JSONObject, timeoutMs: Long = 45000): JsonOutcome {
+        val first = artistActionOnce(input, timeoutMs)
+        if (staleWebsite(first.error) && reloadPageAndWaitReady()) return artistActionOnce(input, timeoutMs)
+        return first
+    }
+
+    private suspend fun artistActionOnce(input: JSONObject, timeoutMs: Long): JsonOutcome {
+        val owner = accountId
+        if (!pageReady || loginMode || owner <= 0) return JsonOutcome(null, "VK ещё не подключён.")
+        val key = "art" + System.nanoTime()
+        val inputJson = input.toString()
+        val start = "(()=>{const a=window.__PULSE_VK_ARTISTS__;if(!a)return false;return a.start(${JSONObject.quote(key)},$inputJson,$owner)===true;})()"
+        if (evaluate(start) != "true") return JsonOutcome(null, "Каталог VK пока недоступен. Дождитесь загрузки музыки и повторите.")
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            delay(180)
+            val v = evaluate("(()=>{const a=window.__PULSE_VK_ARTISTS__;if(!a)return null;return a.read(${JSONObject.quote(key)},$owner);})()") ?: continue
+            val o = try { JSONObject(v) } catch (_: Exception) { continue }
+            if (!o.optBoolean("complete", false)) continue
+            val err = jstr(o, "error")
+            if (err.isNotEmpty()) return JsonOutcome(null, err)
+            return JsonOutcome(o.optJSONObject("result"), null)
+        }
+        return JsonOutcome(null, "VK не ответил вовремя. Попробуйте ещё раз.")
+    }
+
+    /** Creates, edits or deletes a VK playlist through the page's own client
+     *  and waits for the adapter's verified receipt. */
+    suspend fun playlistAction(operation: String, playlistId: String?, title: String, description: String, trackIds: List<String>, timeoutMs: Long = 125000): JsonOutcome {
+        val first = playlistActionOnce(operation, playlistId, title, description, trackIds, timeoutMs)
+        if (staleWebsite(first.error) && reloadPageAndWaitReady()) return playlistActionOnce(operation, playlistId, title, description, trackIds, timeoutMs)
+        return first
+    }
+
+    private suspend fun playlistActionOnce(operation: String, playlistId: String?, title: String, description: String, trackIds: List<String>, timeoutMs: Long): JsonOutcome {
+        val owner = accountId
+        if (!pageReady || loginMode || owner <= 0) return JsonOutcome(null, "VK ещё не подключён.")
+        val key = "pl" + System.nanoTime()
+        val ids = JSONArray(); for (id in trackIds) ids.put(id)
+        val input = JSONObject().put("operation", operation).put("title", title).put("description", description).put("trackIds", ids)
+        if (!playlistId.isNullOrBlank()) input.put("playlistId", playlistId)
+        val inputJson = input.toString()
+        val start = "(()=>{const a=window.__PULSE_VK_PLAYLIST_ACTIONS__;if(!a)return false;return a.start(${JSONObject.quote(key)},$inputJson,$owner)===true;})()"
+        if (evaluate(start) != "true") return JsonOutcome(null, "Плейлисты VK пока не готовы. Дождитесь загрузки музыки и повторите.")
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            delay(200)
+            val v = evaluate("(()=>{const a=window.__PULSE_VK_PLAYLIST_ACTIONS__;if(!a)return null;return a.read(${JSONObject.quote(key)},$owner);})()") ?: continue
+            val o = try { JSONObject(v) } catch (_: Exception) { continue }
+            if (!o.optBoolean("complete", false)) continue
+            val err = jstr(o, "error")
+            if (err.isNotEmpty()) return JsonOutcome(null, err)
+            if (!o.optBoolean("verified", false) || o.optLong("ownerId", 0) != owner) return JsonOutcome(null, "VK не подтвердил изменение плейлиста.")
+            return JsonOutcome(o, null)
+        }
+        return JsonOutcome(null, "VK не подтвердил сохранение вовремя. Проверьте плейлист перед повтором.")
+    }
+
+        /** Uploads an original MP3 through the signed-in VK page. The official page
+         *  owns upload URLs and hashes; Kotlin only streams base64 chunks and polls
+         *  the adapter receipt. */
+        suspend fun uploadMp3(
+            uri: Uri,
+            displayName: String,
+            titleInput: String,
+            artistInput: String,
+            onProgress: (phase: String, percent: Int?, message: String) -> Unit,
+        ): UploadOutcome {
+            val owner = accountId
+            if (!pageReady || loginMode || owner <= 0) return UploadOutcome(false, null, "Сначала подключите VK и дождитесь загрузки музыки.")
+            val resolver = context.contentResolver
+            val safeName = displayName.substringAfterLast('/').filter { it.code >= 32 }.trim().take(240)
+            if (!safeName.lowercase().endsWith(".mp3")) return UploadOutcome(false, null, "Для загрузки в VK выберите MP3. Файл не изменён.")
+            var size = -1L
+            try {
+                resolver.openFileDescriptor(uri, "r")?.use { size = it.statSize }
+                if (size <= 0) resolver.openAssetFileDescriptor(uri, "r")?.use { size = it.length }
+            } catch (_: Exception) { }
+            if (size <= 0) return UploadOutcome(false, null, "Не удалось определить размер файла. Выберите файл через «Файлы» ещё раз.")
+            if (size > 209_715_200L) return UploadOutcome(false, null, "Нужен файл MP3 размером до 200 МБ.")
+    
+            val header = ByteArray(4096)
+            val headerLen = try {
+                resolver.openInputStream(uri)?.use { input ->
+                    var total = 0
+                    while (total < header.size) {
+                        val n = input.read(header, total, header.size - total)
+                        if (n < 0) break
+                        total += n
+                    }
+                    total
+                } ?: 0
+            } catch (_: Exception) { 0 }
+            val looksMp3 = headerLen > 0 && (String(header, 0, minOf(3, headerLen), Charsets.ISO_8859_1) == "ID3" ||
+                (0 until (headerLen - 1)).any { header[it].toInt() and 0xFF == 0xFF && header[it + 1].toInt() and 0xE0 == 0xE0 && header[it + 1].toInt() and 0x06 != 0 })
+            if (!looksMp3) return UploadOutcome(false, null, "Файл не похож на MP3. Переименование расширения не меняет формат.")
+    
+            fun clean(value: String) = value.filter { it.code >= 32 }.trim().take(500)
+            val stem = safeName.removeSuffix(".mp3").removeSuffix(".MP3").trim()
+            val split = stem.split(" - ", limit = 2)
+            var artist = clean(artistInput)
+            var title = clean(titleInput)
+            if (artist.isEmpty() && split.size == 2) artist = clean(split[0])
+            if (title.isEmpty()) title = clean(if (split.size == 2) split[1] else stem)
+            if (title.isEmpty()) title = "Аудиофайл"
+    
+            val random = ByteArray(24)
+            SecureRandom().nextBytes(random)
+            val id = random.joinToString("") { "%02x".format(it) }
+            val idJson = JSONObject.quote(id)
+    
+            val input = JSONObject()
+                .put("id", id).put("account", owner).put("size", size).put("name", safeName)
+                .put("title", title).put("artist", artist)
+            val startScript = "(()=>{return window.__PULSE_VK_UPLOAD__?.start(" + input.toString() + ")||{accepted:false,message:'Загрузка VK недоступна. Обновите библиотеку.'};})()"
+            var started = false
+            var saveStarted = false
+            var inputStream: InputStream? = null
+            try {
+                onProgress("read", 0, "Готовим " + safeName + "…")
+                val startRaw = withContext(Dispatchers.Main.immediate) { evaluate(startScript) } ?: return UploadOutcome(false, null, "VK не ответил. Попробуйте ещё раз.")
+                val startRes = try { JSONObject(startRaw) } catch (_: Exception) { return UploadOutcome(false, null, "VK не подтвердил начало загрузки.") }
+                if (!startRes.optBoolean("accepted", false)) return UploadOutcome(false, null, startRes.optString("message").ifBlank { "VK не подтвердил начало загрузки." })
+                started = true
+    
+                inputStream = withContext(Dispatchers.IO) { resolver.openInputStream(uri) } ?: return UploadOutcome(false, null, "Не удалось открыть выбранный файл.")
+                val buffer = ByteArray(256 * 1024)
+                var offset = 0L
+                while (offset < size) {
+                    val want = minOf(buffer.size.toLong(), size - offset).toInt()
+                    val count = withContext(Dispatchers.IO) { readChunk(inputStream, buffer, want) }
+                    if (count <= 0) return UploadOutcome(false, null, "Файл изменился во время чтения. Выберите его заново.")
+                    val encoded = Base64.encodeToString(if (count == buffer.size) buffer else buffer.copyOf(count), Base64.NO_WRAP)
+                    val appendScript = "(()=>{return window.__PULSE_VK_UPLOAD__?.append(" + idJson + "," + offset + "," + JSONObject.quote(encoded) + ")||{accepted:false,message:'Загрузка прервана.'};})()"
+                    val appendRaw = withContext(Dispatchers.Main.immediate) { evaluate(appendScript) } ?: return UploadOutcome(false, null, "VK не ответил при передаче файла.")
+                    val receipt = try { JSONObject(appendRaw) } catch (_: Exception) { return UploadOutcome(false, null, "VK вернул непонятный ответ.") }
+                    if (!receipt.optBoolean("accepted", false)) return UploadOutcome(false, null, receipt.optString("message").ifBlank { "VK не принял часть файла." })
+                    offset += count
+                    if (receipt.optLong("received", -1) != offset) return UploadOutcome(false, null, "VK не подтвердил целостность файла.")
+                    val percent = ((offset * 100L) / size).toInt().coerceIn(0, 100)
+                    onProgress("upload", percent, "Передаём в VK: " + percent + "%")
+                    yield()
+                }
+                if (offset != size) return UploadOutcome(false, null, "Файл изменился во время чтения. Выберите его заново.")
+    
+                val commitRaw = withContext(Dispatchers.Main.immediate) {
+                    evaluate("(()=>{return window.__PULSE_VK_UPLOAD__?.commit(" + idJson + ")||{accepted:false,message:'Загрузка прервана.'};})()")
+                } ?: return UploadOutcome(false, null, "VK не ответил при сохранении.")
+                val commitRes = try { JSONObject(commitRaw) } catch (_: Exception) { return UploadOutcome(false, null, "VK не подтвердил сохранение.") }
+                if (!commitRes.optBoolean("accepted", false)) return UploadOutcome(false, null, commitRes.optString("message").ifBlank { "VK не подтвердил сохранение." })
+                saveStarted = true
+                onProgress("prepare", null, "VK готовит загрузку…")
+    
+                val deadline = System.currentTimeMillis() + 720_000L
+                while (System.currentTimeMillis() < deadline) {
+                    delay(300)
+                    val raw = withContext(Dispatchers.Main.immediate) {
+                        evaluate("(()=>{return window.__PULSE_VK_UPLOAD__?.read(" + idJson + ")||{status:'failed',message:'Загрузка прервана.'};})()")
+                    } ?: continue
+                    val value = try { JSONObject(raw) } catch (_: Exception) { continue }
+                    val phase = value.optString("phase", "upload")
+                    val status = value.optString("status", "pending")
+                    if (phase == "save" || phase == "verify" || value.has("trackId")) saveStarted = true
+                    val per = if (value.has("percent")) value.optInt("percent") else null
+                    val message = when (phase) {
+                        "prepare" -> "VK готовит загрузку: " + safeName
+                        "save" -> "VK сохраняет трек: " + safeName
+                        "verify" -> "Проверяем трек в вашей музыке VK…"
+                        "upload" -> "Передаём в VK" + if (per != null) ": " + per + "%" else "…"
+                        else -> "Загружаем: " + safeName
+                    }
+                    onProgress(phase, per, message)
+                    when (status) {
+                        "uploaded" -> {
+                            val trackId = value.optString("trackId").takeIf { it.isNotBlank() }
+                            return UploadOutcome(true, trackId, value.optString("message").ifBlank { "Трек загружен в VK." })
+                        }
+                        "failed" -> return UploadOutcome(false, null, value.optString("message").ifBlank { "VK не принял файл." })
+                        "uncertain" -> return UploadOutcome(false, value.optString("trackId").takeIf { it.isNotBlank() }, value.optString("message").ifBlank { "VK не подтвердил результат. Проверьте библиотеку перед повтором." }, true)
+                    }
+                }
+                return UploadOutcome(false, null, "VK не подтвердил результат вовремя. Обновите библиотеку перед повторной загрузкой.", true)
+            } catch (e: Throwable) {
+                val message = e.message?.takeIf { it.isNotBlank() } ?: "Загрузка прервана."
+                return if (saveStarted) UploadOutcome(false, null, message, true)
+                else UploadOutcome(false, null, message)
+            } finally {
+                try { inputStream?.close() } catch (_: Exception) { }
+                if (started) {
+                    try {
+                        // Runs even when the caller's screen left and cancelled this job:
+                        // the upload adapter must be released, not left busy in the page.
+                        withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            webView?.evaluateJavascript("(()=>{window.__PULSE_VK_UPLOAD__?.cancel(" + idJson + ");})()", null)
+                        }
+                    } catch (_: Exception) { }
+                }
+            }
+        }
+    
+        private fun readChunk(input: InputStream, buffer: ByteArray, want: Int): Int {
+            var total = 0
+            while (total < want) {
+                val n = input.read(buffer, total, want - total)
+                if (n < 0) break
+                total += n
+            }
+            return total
+        }
+    
+    
     /** Sends one transport command and waits for the page's own receipt. */
     suspend fun control(request: JSONObject, timeoutMs: Long = 15000): CommandOutcome {
         if (!pageReady || loginMode) return CommandOutcome(false, "VK ещё не подключён.")
@@ -402,6 +690,9 @@ class VkEngine(private val context: Context, private val store: Store) {
             assetsDirect = a.open("vk/vk_direct_audio.js").bufferedReader().use { it.readText() }
             assetsSearch = a.open("vk/vk_web_search.js").bufferedReader().use { it.readText() }
             assetsLibraryActions = a.open("vk/vk_library_actions.js").bufferedReader().use { it.readText() }
+            assetsArtist = a.open("vk/vk_artist.js").bufferedReader().use { it.readText() }
+            assetsPlaylistActions = a.open("vk/vk_playlist_actions.js").bufferedReader().use { it.readText() }
+            assetsUpload = a.open("vk/vk_upload_adapter.js").bufferedReader().use { it.readText() }
             assetsAdapter = a.open("vk/vk_web_adapter.js").bufferedReader().use { it.readText() }
         }
     }
@@ -422,7 +713,11 @@ class VkEngine(private val context: Context, private val store: Store) {
 
     internal fun invalidateSeed() { cachedSeed = null; cachedSeedLoaded = false }
 
-    fun clearCache() = invalidateSeed()
+    /** Bumped on logout. A catalog that was already being parsed or written
+     *  when the user signed out must not resurrect the session. */
+    @Volatile private var sessionGeneration = 0
+
+    fun clearCache() { sessionGeneration++; invalidateSeed() }
 
     private fun stackScript(): String {
         val wv = webView ?: return ""
@@ -443,6 +738,9 @@ class VkEngine(private val context: Context, private val store: Store) {
             append("if(!window.__PULSE_CREATE_DIRECT_AUDIO__){").append(assetsDirect).append('}')
             append("if(!window.__PULSE_VK_SEARCH__){").append(assetsSearch).append('}')
             append("if(!window.__PULSE_VK_LIBRARY_ACTIONS__){").append(assetsLibraryActions).append('}')
+            append("if(!window.__PULSE_VK_ARTISTS__){").append(assetsArtist).append('}')
+            append("if(!window.__PULSE_VK_PLAYLIST_ACTIONS__){").append(assetsPlaylistActions).append('}')
+            append("if(!window.__PULSE_VK_UPLOAD__){").append(assetsUpload).append('}')
             append(assetsAdapter)
             append("\nwindow.__PULSE_VK_WEB__&&window.__PULSE_VK_WEB__.start(").append(runJson).append(",window.__PULSE_VK_WEB_CACHE,{full:").append(if (full) "true" else "false").append("});")
             append("delete window.__PULSE_VK_WEB_CACHE;})();")
@@ -522,6 +820,9 @@ class VkEngine(private val context: Context, private val store: Store) {
             }
             "error" -> {
                 val errText = if (snap.isNull("error")) "" else snap.optString("error", "")
+                val errCode = if (snap.isNull("errorCode")) "" else snap.optString("errorCode", "")
+                val prog = snap.optJSONObject("progress")
+                Log.d(TAG, "vk sync error code=" + errCode + " tracks=" + (prog?.optInt("tracks", 0) ?: 0) + "/" + (prog?.optInt("totalTracks", 0) ?: 0) + " playlists=" + (prog?.optInt("completedPlaylists", 0) ?: 0) + "/" + (prog?.optInt("totalPlaylists", 0) ?: 0) + " message=" + message)
                 updateStatus { it.copy(phase = "error", error = errText.ifBlank { message.ifBlank { "VK не подтвердил полную загрузку." } }, message = message) }
             }
             "complete" -> {
@@ -544,6 +845,7 @@ class VkEngine(private val context: Context, private val store: Store) {
     }
 
     private suspend fun deliverCatalog(fullRaw: String, uid: Long, syncedAt: Long) {
+        val generation = sessionGeneration
         val parsed = withContext(Dispatchers.Default) {
             try {
                 val snap = JSONObject(fullRaw)
@@ -555,11 +857,19 @@ class VkEngine(private val context: Context, private val store: Store) {
                 CatalogBundle(tracks, playlists, tracksArr.toString(), plArr.toString(), index.toString())
             } catch (e: Exception) { Log.w(TAG, "catalog parse failed", e); null }
         } ?: return
+        if (generation != sessionGeneration) return
         committed = true
         val at = if (syncedAt > 0) syncedAt else System.currentTimeMillis()
         invalidateSeed()
         val account = if (uid > 0) uid else accountId
-        withContext(Dispatchers.IO) { store.writeVk(account, at, parsed.tracksRaw, parsed.playlistsRaw, parsed.indexRaw) }
+        withContext(Dispatchers.IO) {
+            if (generation == sessionGeneration) store.writeVk(account, at, parsed.tracksRaw, parsed.playlistsRaw, parsed.indexRaw)
+        }
+        if (generation != sessionGeneration) {
+            // Logout happened while the snapshot was being written.
+            withContext(Dispatchers.IO) { try { store.clearVk() } catch (_: Exception) { } }
+            return
+        }
         invalidateSeed()
         updateStatus { it.copy(phase = "ready", accountId = account, trackCount = parsed.tracks.size, playlistCount = parsed.playlists.size, syncedAt = at) }
         listener?.onVkCatalog(account, at, parsed.tracks, parsed.playlists, parsed.tracksRaw, parsed.playlistsRaw, parsed.indexRaw)

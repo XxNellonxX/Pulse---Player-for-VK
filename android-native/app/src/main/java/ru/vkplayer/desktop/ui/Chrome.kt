@@ -79,7 +79,7 @@ fun MiniPlayer(controller: AppController, onOpen: () -> Unit) {
             }
             Spacer(Modifier.width(8.dp))
             Box(
-                Modifier.size(42.dp).clip(CircleShape).background(colors.accent)
+                Modifier.size(42.dp).pulseGlow(CircleShape, 0.34f, 16.dp).clip(CircleShape).background(colors.accent)
                     .semantics {
                         contentDescription = when {
                             buffering -> "Загрузка"
@@ -145,6 +145,7 @@ fun PulseBottomBar(selected: Int, onSelect: (Int) -> Unit) {
                 ) {
                     Box(
                         Modifier
+                            .then(if (sel) Modifier.pulseGlow(RoundedCornerShape(14.dp), 0.38f, 14.dp) else Modifier)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (sel) colors.accent.copy(alpha = 0.16f) else Color.Transparent)
                             .padding(horizontal = 13.dp, vertical = 5.dp),

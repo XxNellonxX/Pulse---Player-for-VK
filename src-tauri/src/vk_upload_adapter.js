@@ -233,7 +233,7 @@
         if (entry.phase !== 'read' || offset !== entry.received || typeof base64 !== 'string' || base64.length > 524288 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw error('invalid_file');
         const decoded = atob(base64); const bytes = Uint8Array.from(decoded, c => c.charCodeAt(0));
         if (entry.received + bytes.length > entry.size) throw error('invalid_file');
-        entry.parts.push(bytes); entry.received += bytes.length; return { accepted: true, received: entry.received };
+        entry.parts.push(new Blob([bytes])); entry.received += bytes.length; return { accepted: true, received: entry.received };
       } catch { return { accepted: false, message: messages.invalid_file }; }
     },
     commit(id) { const entry = entries.get(id); try { valid(entry); if (entry.phase !== 'read') throw 0; entry.phase = 'prepare'; commit(entry); return { accepted: true }; } catch { return { accepted: false, message: messages.session_changed }; } },

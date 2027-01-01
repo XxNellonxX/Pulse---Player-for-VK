@@ -145,9 +145,12 @@
       if (input.operation !== 'delete') {
         const ids = await api.getIdsBySource({ source: 'playlist', entity_id: `${target.owner}_${target.id}` });
         valid(entry);
-        if (!Array.isArray(ids?.audios)) throw new Error('playlist_not_verified');
-        previousIds = ids.audios.map(item => {
-          const match = /^(-?\d+)_(\d+)(?:_[a-zA-Z0-9]+)?$/.exec(item.audio_id || '');
+        // VK returns a bare [] for an empty playlist and { audios: [...] } otherwise.
+        const rawIds = Array.isArray(ids) ? ids : ids?.audios;
+        if (!Array.isArray(rawIds)) throw new Error('playlist_not_verified');
+        previousIds = rawIds.map(item => {
+          const value = typeof item === 'string' ? item : (item?.audio_id || '');
+          const match = /^(-?\d+)_(\d+)(?:_[a-zA-Z0-9]+)?$/.exec(value);
           if (!match) throw new Error('playlist_not_verified');
           return `vk-${match[1]}-${match[2]}`;
         });

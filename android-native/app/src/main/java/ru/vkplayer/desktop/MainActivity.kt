@@ -17,6 +17,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -26,6 +28,7 @@ import kotlinx.coroutines.launch
 import ru.vkplayer.desktop.app.AppController
 import ru.vkplayer.desktop.ui.PulseRoot
 import ru.vkplayer.desktop.ui.PulseTheme
+import ru.vkplayer.desktop.ui.settingsPalette
 
 class MainActivity : ComponentActivity() {
     private lateinit var controller: AppController
@@ -58,7 +61,15 @@ class MainActivity : ComponentActivity() {
         val cv = ComposeView(this)
         cv.setContent {
             val settings by controller.settings.collectAsState()
-            PulseTheme(accentArgb = settings.accent, light = false) {
+            val light = settingsPalette(settings, isSystemInDarkTheme()).light
+            LaunchedEffect(light) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT) else SystemBarStyle.dark(Color.TRANSPARENT),
+                    navigationBarStyle = if (light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT) else SystemBarStyle.dark(Color.TRANSPARENT),
+                )
+                window.decorView.setBackgroundColor(if (light) Color.parseColor("#F4F5F1") else Color.parseColor("#0C0E10"))
+            }
+            PulseTheme(settings) {
                 PulseRoot(controller)
             }
         }

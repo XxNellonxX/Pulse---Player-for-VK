@@ -55,6 +55,16 @@ class PlayerController(private val context: Context, private val engine: VkEngin
     private var armedEpoch = -1
     private var lastNotify = 0L
     private var lastDiag = 0L
+    private var autoSkipEnabled = true
+    private var autoplayEnabled = true
+    private var equalizerEnabled = false
+    private var equalizerPreset = "flat"
+    private var equalizerBands: List<Float> = List(10) { 0f }
+    private var equalizerPreamp = 0f
+    /** Tracks already skipped automatically after a playback error in the
+     *  current run. A track that keeps failing is never retried forever, even
+     *  with repeat-one or when every track in the queue is unavailable. */
+    private val autoSkipped = mutableSetOf<String>()
     private val DIAG = false
 
     init {
@@ -158,6 +168,11 @@ class PlayerController(private val context: Context, private val engine: VkEngin
     }
 
     fun playAt(index: Int, atPosition: Double = 0.0) {
+        autoSkipped.clear()
+        playAtInternal(index, atPosition)
+    }
+
+    private fun playAtInternal(index: Int, atPosition: Double = 0.0) {
         prepareAt(index, atPosition)
         val track = current.value ?: return
         startPlayback(track, atPosition)
@@ -187,6 +202,7 @@ class PlayerController(private val context: Context, private val engine: VkEngin
             buffering.value = false
             if (current.value?.id != track.id) return@launch
             if (out.ok) {
+                autoSkipped.clear()
                 armedEpoch = epoch
                 playing.value = true
                 lastPos = atPosition
@@ -248,15 +264,16 @@ class PlayerController(private val context: Context, private val engine: VkEngin
         val id = current.value?.id ?: return
         val idx = q.indexOf(id)
         if (idx < 0) return
-        if (auto && repeat.value == "one") {
-            playAt(idx, 0.0)
+        if (!auto) autoSkipped.clear()
+        if (auto && repeat.value == "one" && id !in autoSkipped) {
+            playAtInternal(idx, 0.0)
             return
         }
         // Tracks removed from the library after the queue was built stay in the
         // id list until it is rebuilt; jump over them instead of stalling.
         val target = nextPlayable(idx + 1, 1)
-        if (target != null) playAt(target)
-        else if (repeat.value == "all") nextPlayable(0, 1)?.let { playAt(it) }
+        if (target != null) { if (auto) playAtInternal(target) else playAt(target) }
+        else if (repeat.value == "all") nextPlayable(0, 1)?.let { if (auto) playAtInternal(it) else playAt(it) }
         else if (auto) {
             playing.value = false
             lastPlaying = false
@@ -343,9 +360,24 @@ class PlayerController(private val context: Context, private val engine: VkEngin
 
     private fun equalizerRequest(): JSONObject {
         val bands = JSONArray()
-        for (i in 0 until 10) bands.put(0)
-        val eq = JSONObject().put("enabled", false).put("preset", "flat").put("bands", bands).put("preamp", 0.0)
+        for (i in 0 until 10) bands.put(equalizerBands.getOrElse(i) { 0f }.toDouble())
+        val eq = JSONObject().put("enabled", equalizerEnabled).put("preset", equalizerPreset)
+            .put("bands", bands).put("preamp", equalizerPreamp.toDouble())
         return JSONObject().put("operation", "equalizer").put("equalizer", eq).put("visualizer", visualizer.value)
+    }
+
+    /** Applies saved playback preferences and pushes the equalizer to the
+     * page immediately when it changes. */
+    fun applyPlaybackSettings(settings: ru.vkplayer.desktop.data.NativeSettings) {
+        val eqChanged = equalizerEnabled != settings.equalizerEnabled || equalizerPreset != settings.equalizerPreset ||
+            equalizerBands != settings.equalizerBands || equalizerPreamp != settings.equalizerPreamp
+        autoplayEnabled = settings.autoplay
+        autoSkipEnabled = settings.autoSkip
+        equalizerEnabled = settings.equalizerEnabled
+        equalizerPreset = settings.equalizerPreset
+        equalizerBands = settings.equalizerBands.take(10) + List((10 - settings.equalizerBands.size).coerceAtLeast(0)) { 0f }
+        equalizerPreamp = settings.equalizerPreamp
+        if (eqChanged && current.value != null) applyVisualizer()
     }
 
     private fun pushHistory(id: String) {
@@ -375,10 +407,14 @@ class PlayerController(private val context: Context, private val engine: VkEngin
         if (buffering.value != bufferingNow) buffering.value = bufferingNow
         val err = if (p.isNull("error")) "" else p.optString("error", "")
         val nextError = err.takeIf { it.isNotBlank() }
+        if (nextError != null && nextError != error.value && autoSkipEnabled && cur != null && autoSkipped.add(cur.id)) {
+            next(auto = true)
+            return
+        }
         if (error.value != nextError) error.value = nextError
         val ended = p.optBoolean("ended", false)
         if (ended && !isPlaying) {
-            if (endedFor != cur?.id) {
+            if (endedFor != cur?.id && autoplayEnabled) {
                 endedFor = cur?.id
                 next(auto = true)
             }

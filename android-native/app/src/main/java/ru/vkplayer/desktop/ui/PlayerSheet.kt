@@ -120,11 +120,13 @@ fun PlayerSheet(controller: AppController, onClose: () -> Unit) {
         ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircleAction(PulseIcons.ChevronDown, onClose, size = 42.dp, iconSize = 22.dp, contentDescription = "Свернуть")
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("СЕЙЧАС ИГРАЕТ", style = PulseType.label, color = accent)
                     Text(queueSource, style = PulseType.caption.copy(fontWeight = FontWeight.Normal), color = colors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                PulseChip("Текст", selected = panel == "lyrics", onClick = { panel = if (panel == "lyrics") "none" else "lyrics" }, icon = PulseIcons.Lyrics)
+                Spacer(Modifier.width(8.dp))
                 CircleAction(PulseIcons.Queue, onClick = { panel = if (panel == "queue") "none" else "queue" }, size = 42.dp, iconSize = 21.dp, contentDescription = "Очередь")
             }
 
@@ -200,7 +202,7 @@ fun PlayerSheet(controller: AppController, onClose: () -> Unit) {
                     contentDescription = "Предыдущий трек",
                 )
                 Box(
-                    Modifier.size(72.dp).clip(CircleShape).background(accent).clickable { controller.player.toggle() },
+                    Modifier.size(76.dp).pulseGlow(CircleShape, 0.42f, 22.dp).clip(CircleShape).background(accent).clickable { controller.player.toggle() },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (buffering) {
@@ -228,29 +230,35 @@ fun PlayerSheet(controller: AppController, onClose: () -> Unit) {
             }
 
             Spacer(Modifier.height(12.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                PulseChip("Текст", selected = panel == "lyrics", onClick = { panel = if (panel == "lyrics") "none" else "lyrics" }, icon = PulseIcons.Lyrics)
-                PulseChip("Очередь", selected = panel == "queue", onClick = { panel = if (panel == "queue") "none" else "queue" }, icon = PulseIcons.Queue)
-                PulseChip("Живой звук", selected = visualizer, onClick = {
-                    val next = !visualizer
-                    controller.player.setVisualizer(next)
-                    controller.updateSettings { it.copy(visualizerEnabled = next) }
-                }, icon = PulseIcons.Wave)
                 if (isBusy) {
-                    Box(Modifier.height(36.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    Box(Modifier.height(44.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                    }
+                } else if (inLibrary) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.13f)).border(1.dp, accent.copy(alpha = 0.34f), RoundedCornerShape(50)).padding(start = 15.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(PulseIcons.Check, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("В моей музыке VK", style = PulseType.caption.copy(fontWeight = FontWeight.Bold), color = colors.text)
+                        Spacer(Modifier.width(10.dp))
+                        Row(
+                            Modifier.clip(RoundedCornerShape(50)).background(colors.surfaceHigh).clickable { scope.launch { controller.setInLibrary(t, false) } }.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(PulseIcons.Trash, contentDescription = null, tint = colors.danger, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Убрать", style = PulseType.caption.copy(fontWeight = FontWeight.Bold), color = colors.danger)
+                        }
                     }
                 } else {
-                    PulseChip(
-                        text = if (inLibrary) "В библиотеке" else "Добавить в VK",
-                        selected = false,
-                        onClick = { scope.launch { controller.setInLibrary(t, !inLibrary) } },
-                        icon = if (inLibrary) PulseIcons.Check else PulseIcons.Plus,
-                    )
+                    PrimaryButton("Добавить в мою музыку VK", icon = PulseIcons.Plus, onClick = { scope.launch { controller.setInLibrary(t, true) } }, modifier = Modifier.fillMaxWidth())
                 }
             }
             Spacer(Modifier.height(14.dp))

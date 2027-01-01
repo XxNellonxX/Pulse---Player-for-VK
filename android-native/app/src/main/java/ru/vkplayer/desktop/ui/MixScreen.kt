@@ -2,6 +2,7 @@ package ru.vkplayer.desktop.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,13 +29,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vkplayer.desktop.app.AppController
 import ru.vkplayer.desktop.data.Track
+import ru.vkplayer.desktop.vibe.DialValue
+import ru.vkplayer.desktop.vibe.MixPick
+import ru.vkplayer.desktop.vibe.VibeEngine
+import ru.vkplayer.desktop.vibe.dialTitle
 
 object MixBuilder {
     fun sourceTracks(controller: AppController, source: String, limit: Int): List<Track> {
@@ -89,7 +97,7 @@ object MixBuilder {
                 if (t.id in map || t.inLibrary) continue
                 found.add(t)
                 added++
-                if (added >= 5) break
+                if (added >= 6) break
             }
         }
         found.distinctBy { it.id }.shuffled().take(limit)
@@ -100,33 +108,41 @@ object MixBuilder {
 fun MixScreen(controller: AppController) {
     val colors = Pulse.colors
     val tracks by controller.tracks.collectAsState()
-    val trackMap by controller.trackMap.collectAsState()
-    val history by controller.player.history.collectAsState()
+    val settings by controller.settings.collectAsState()
     val scope = rememberCoroutineScope()
 
     var source by rememberSaveable { mutableStateOf("all") }
     var length by rememberSaveable { mutableIntStateOf(50) }
     var shuffleOrder by rememberSaveable { mutableStateOf(true) }
     var discoverOn by rememberSaveable { mutableStateOf(true) }
-    var diversity by remember { mutableFloatStateOf(0.6f) }
     var busy by remember { mutableStateOf(false) }
     var statusLine by remember { mutableStateOf("") }
+    var preview by remember { mutableStateOf<List<MixPick>>(emptyList()) }
 
+    val dial = DialValue(settings.dialEnergy, settings.dialDark, settings.dialNovelty)
     val libSize = tracks.size
     val hint = when (source) {
         "recent" -> "Возьмём то, что вы добавили в VK последним."
         "history" -> "Артисты, которых вы слушали недавно, и их треки из библиотеки."
-        else -> "Случайная выборка из всех " + trackCountLabel(libSize) + "."
+        else -> "Выборка из всех " + trackCountLabel(libSize) + " с учётом вашей истории."
     }
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-        Text("PULSE MIX", style = PulseType.h1, color = colors.text, modifier = Modifier.padding(top = 10.dp))
+        Text("PULSE MIX", style = PulseType.label.copy(letterSpacing = 2.2.sp), color = colors.accent, modifier = Modifier.padding(top = 14.dp))
+        Spacer(Modifier.height(4.dp))
+        Text("Пульс микса", style = PulseType.h1, color = colors.text)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Бесконечная очередь из вашей библиотеки, истории и находок VK. Настройте характер — остальное соберём сами.",
+            "Три кольца задают характер очереди. Энергия, мрак и новизна смешивают вашу библиотеку, историю и находки VK.",
             style = PulseType.body, color = colors.textDim,
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
+
+        PulseDial(
+            value = dial,
+            onCommit = { next -> controller.setDial(next.energy, next.dark, next.novelty) },
+        )
+        Spacer(Modifier.height(12.dp))
 
         CardBox(Modifier.fillMaxWidth()) {
             Column {
@@ -138,7 +154,7 @@ fun MixScreen(controller: AppController) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PulseChip("По артистам из истории", selected = source == "history", onClick = { source = "history" }, icon = PulseIcons.History)
+                    PulseChip("Артисты из истории", selected = source == "history", onClick = { source = "history" }, icon = PulseIcons.History)
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(hint, style = PulseType.caption.copy(fontWeight = FontWeight.Normal), color = colors.textDim)
@@ -148,7 +164,7 @@ fun MixScreen(controller: AppController) {
 
         CardBox(Modifier.fillMaxWidth()) {
             Column {
-                Text("ДЛИНА", style = PulseType.label, color = colors.muted)
+                Text("ДЛИНА ОЧЕРЕДИ", style = PulseType.label, color = colors.muted)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PulseChip("25 треков", selected = length == 25, onClick = { length = 25 })
@@ -174,23 +190,21 @@ fun MixScreen(controller: AppController) {
                         Text("Открытия из VK", style = PulseType.title, color = colors.text)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "Найдём треки ваших артистов, которых ещё нет в библиотеке. Поиск идёт по всей музыке VK.",
+                            "Найдём треки ваших артистов, которых ещё нет в библиотеке. Долю находок задаёт кольцо «Новизна».",
                             style = PulseType.caption.copy(fontWeight = FontWeight.Normal), color = colors.textDim,
                         )
                     }
                     Spacer(Modifier.width(10.dp))
                     PulseSwitch(discoverOn, contentDescription = "Открытия из VK") { discoverOn = it }
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("ДОЛЯ НОВЫХ ТРЕКОВ", style = PulseType.label, color = colors.muted)
-                Spacer(Modifier.height(4.dp))
-                PulseSlider(value = diversity, onValueChange = { diversity = it }, contentDescription = "Доля новых треков")
-                Row(Modifier.fillMaxWidth()) {
-                    Text("Меньше", style = PulseType.caption, color = colors.muted)
-                    Spacer(Modifier.weight(1f))
-                    Text((diversity * 100).toInt().toString() + "%", style = PulseType.caption.copy(fontWeight = FontWeight.Bold), color = colors.accent)
-                    Spacer(Modifier.weight(1f))
-                    Text("Больше", style = PulseType.caption, color = colors.muted)
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(PulseIcons.Sparkle, contentDescription = null, tint = colors.accent, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Открытия: " + if (discoverOn) ((0.08f + dial.novelty * 0.55f) * 100f).toInt().coerceIn(8, 63).toString() + "% очереди" else "выключены",
+                        style = PulseType.caption.copy(fontWeight = FontWeight.Normal), color = colors.textDim,
+                    )
                 }
             }
         }
@@ -213,23 +227,38 @@ fun MixScreen(controller: AppController) {
                     if (tracks.isEmpty()) return@PrimaryButton
                     busy = true
                     statusLine = ""
+                    preview = emptyList()
                     scope.launch {
                         try {
+                            val activeDial = DialValue(
+                                controller.settings.value.dialEnergy,
+                                controller.settings.value.dialDark,
+                                controller.settings.value.dialNovelty,
+                            )
                             val base = MixBuilder.sourceTracks(controller, source, length)
-                            val wantNew = if (discoverOn) (length * diversity).toInt().coerceIn(0, 20) else 0
+                            val wantNew = if (discoverOn) {
+                                (length * (0.08f + activeDial.novelty * 0.55f)).toInt().coerceIn(1, minOf(24, maxOf(1, length / 2)))
+                            } else 0
                             var fresh: List<Track> = emptyList()
-                            if (wantNew > 0) {
-                                statusLine = "Ищем похожих артистов в VK…"
+                            if (wantNew > 0 && source != "recent") {
+                                statusLine = "Ищем подходящих артистов в VK…"
                                 fresh = MixBuilder.discoverTracks(controller, wantNew)
                             }
-                            val keep = base.take((length - fresh.size).coerceAtLeast(1))
-                            val merged = (if (shuffleOrder) (keep + fresh).shuffled() else fresh + keep).distinctBy { it.id }
+                            val seed = (System.currentTimeMillis() / 1000L).toInt()
+                            val picks = withContext(Dispatchers.Default) {
+                                VibeEngine.pulseMix(base, fresh, controller.player.history.value, activeDial, controller.moods.value, length, seed)
+                            }
+                            val ordered = if (shuffleOrder) picks.shuffled() else picks
+                            val merged = ordered.map { it.track }.distinctBy { it.id }
                             if (merged.isEmpty()) {
                                 controller.toast("Не удалось собрать микс: библиотека пуста")
                             } else {
-                                controller.play(merged, 0, "PULSE MIX")
+                                preview = ordered.distinctBy { it.track.id }.take(6)
+                                controller.play(merged, 0, "PULSE MIX · " + dialTitle(activeDial))
                                 statusLine = "В очереди " + trackCountLabel(merged.size) + " · новых из VK: " + fresh.size
                             }
+                        } catch (e: Throwable) {
+                            controller.toast("Не удалось собрать микс: " + (e.message ?: "неизвестная ошибка"))
                         } finally {
                             busy = false
                         }
@@ -246,6 +275,35 @@ fun MixScreen(controller: AppController) {
                 Text(statusLine, style = PulseType.caption, color = colors.textDim)
             }
         }
-        Spacer(Modifier.height(24.dp))
+        if (preview.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            CardBox(Modifier.fillMaxWidth()) {
+                Column {
+                    Text("ПОЧЕМУ ЭТИ ТРЕКИ", style = PulseType.label, color = colors.muted)
+                    Spacer(Modifier.height(8.dp))
+                    preview.forEach { pick ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(pick.track.title, style = PulseType.title, color = colors.text, maxLines = 1)
+                                Text(pick.track.artist, style = PulseType.caption.copy(fontWeight = FontWeight.Normal), color = colors.textDim, maxLines = 1)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            BoxTag(pick.reason, if (pick.discovery) colors.accent else colors.surfaceHigh, if (pick.discovery) colors.accentInk else colors.textDim)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(28.dp))
     }
 }
+
+@Composable
+private fun BoxTag(text: String, bg: Color, fg: Color) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 9.dp, vertical = 4.dp),
+    ) {
+        Text(text, style = PulseType.caption.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp), color = fg, maxLines = 1)
+    }
+}
+
